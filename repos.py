@@ -26,6 +26,8 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from wsl import de_wsl, prendidas as wsl_prendidas
+
 TIEMPO = 20           # segundos máximos por comando de git
 TIEMPO_FETCH = 40
 CADA_FETCH = 5 * 60   # cada cuánto se pregunta a GitHub (mientras se mira la sección)
@@ -33,7 +35,6 @@ SIN_VENTANA = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # sin esto pythonw abr
 # En inglés (para leer "[ahead 2, behind 1]"), sin pedir nada por consola ni por ventana, sin locks opcionales.
 ENTORNO = {"LC_ALL": "C", "LANGUAGE": "C", "GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never",
            "GIT_OPTIONAL_LOCKS": "0", "SSH_ASKPASS_REQUIRE": "never"}
-WSL = re.compile(r"^[\\/]{2}wsl(?:\.localhost|\$)[\\/]([^\\/]+)(.*)$", re.IGNORECASE)
 GITHUB = re.compile(r"github\.com[:/]+([^/]+)/([^/]+?)(?:\.git)?/?$", re.IGNORECASE)
 CWD = re.compile(r'"cwd"\s*:\s*"((?:[^"\\]|\\.)*)"')
 # Carpetas que no son proyectos: las temporales de Claude y de Windows.
@@ -256,14 +257,6 @@ def cwd_de(texto: str) -> str:
         return ""
 
 
-def de_wsl(ruta: str) -> tuple[str, str] | None:
-    """\\\\wsl.localhost\\Ubuntu\\home\\x -> ("Ubuntu", "/home/x")."""
-    encontrado = WSL.match(ruta)
-    if not encontrado:
-        return None
-    return encontrado.group(1), (encontrado.group(2).replace("\\", "/") or "/")
-
-
 def contar_cambios(texto: str) -> int:
     return sum(1 for linea in texto.splitlines() if linea.strip())
 
@@ -344,33 +337,6 @@ def matar_arbol(proceso: subprocess.Popen) -> None:
                 tubo and tubo.close()
             except OSError:
                 pass
-
-
-_wsl_prendidas: tuple[float, set[str]] = (0.0, set())
-
-
-def wsl_prendidas() -> set[str]:
-    """Las distribuciones de WSL que están corriendo (en minúsculas). Preguntar no prende ninguna."""
-    global _wsl_prendidas
-    # Menos que una vuelta de la sección (VIVO = 6 s): si apagaron WSL hace un momento, no hay que
-    # mandarle un git que lo vuelva a prender. Preguntar cuesta unos 60 ms.
-    if time.monotonic() - _wsl_prendidas[0] < 4:
-        return _wsl_prendidas[1]
-    nombres: set[str] = set()
-    try:
-        proceso = subprocess.Popen(["wsl.exe", "-l", "--running", "-q"], stdin=subprocess.DEVNULL,
-                                   stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, creationflags=SIN_VENTANA)
-        try:
-            crudo, _ = proceso.communicate(timeout=5)
-        except subprocess.TimeoutExpired:
-            matar_arbol(proceso)
-            crudo = b""
-        salida = crudo.decode("utf-16-le", "ignore") if b"\x00" in crudo else crudo.decode("utf-8", "ignore")
-        nombres = {n.strip().strip("\x00").lower() for n in salida.splitlines() if n.strip().strip("\x00")}
-    except (OSError, subprocess.SubprocessError):
-        pass
-    _wsl_prendidas = (time.monotonic(), nombres)
-    return nombres
 
 
 def ruta_larga(ruta: str) -> str:

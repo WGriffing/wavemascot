@@ -38,6 +38,7 @@ import agentes
 import idiomas
 import sprites
 import ventanas
+import wsl
 from idiomas import t
 
 __version__ = "1.5.0"
@@ -368,6 +369,7 @@ def parsear(argv: list[str]) -> argparse.Namespace:
     p.add_argument("--config", type=Path, default=CONFIG, help=f"archivo de ajustes (default {CONFIG})")
     p.add_argument("--forzar", action="store_true", help="mostrar aunque los avisos estén silenciados")
     p.add_argument("--compania", action="store_true", help="abrir la mascota en modo compañera")
+    p.add_argument("--wsl", metavar="DISTRO", help="el hook corre adentro de esa distribución de WSL")
     p.add_argument("--ui", action="store_true", help=argparse.SUPPRESS)
     p.add_argument("--aviso", help=argparse.SUPPRESS)  # JSON que el lanzador le pasa a la ventana
     return p.parse_args(argv)
@@ -2350,7 +2352,10 @@ def main() -> int:
             log("error en la ventana:\n" + traceback.format_exc())
             return 1
     try:
-        evento = agentes.normalizar(leer_evento(), args.agente)
+        evento = leer_evento()
+        if args.wsl and isinstance(evento.get("transcript_path"), str):  # /home/x/... -> \\\\wsl.localhost\\...
+            evento["transcript_path"] = wsl.a_windows(args.wsl, evento["transcript_path"])
+        evento = agentes.normalizar(evento, args.agente)
         agente = evento.get("agente") or "claude"
         config = cargar_config(args.config)  # en cada aviso, así los cambios de ajustes.py valen ya
         idiomas.usar(config["idioma"])

@@ -22,6 +22,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import seguimiento
+import wsl
 
 TRAMO = 300            # segundos de cada tramo en el que se agrupan los tokens
 VERSION = 1
@@ -141,8 +142,10 @@ def resumen_sano(resumen) -> bool:
 class Analisis:
     """Lee los transcripts de los últimos días y arma el informe. actualizar() va en un hilo aparte."""
 
-    def __init__(self, carpeta: Path | None = None, cache: Path | None = None, dias: int = 370):  # 6 meses y los 6 anteriores
-        self.carpeta = carpeta or seguimiento.carpeta_claude() / "projects"
+    def __init__(self, carpeta=None, cache: Path | None = None, dias: int = 370):  # 6 meses y los 6 anteriores
+        # carpeta: una sola, o una función que devuelve varias; sin nada, las de esta compu y las de WSL.
+        self.carpetas = (carpeta if callable(carpeta) else (lambda: [carpeta]) if carpeta
+                         else seguimiento.carpetas_projects)
         self.cache = cache
         self.dias = dias
         self.abiertos: dict[Path, tuple[Registro, list[Registro]]] = {}
@@ -237,10 +240,18 @@ class Analisis:
         if not self.cargado:
             self.cargar_cache()
         leido, resumenes, vivos = [0], [], set()
-        try:
-            proyectos = [p for p in self.carpeta.iterdir() if p.is_dir()]
-        except OSError:
-            proyectos = []
+        proyectos = []
+        for carpeta in self.carpetas():
+            if not wsl.se_puede_leer(carpeta):  # WSL apagado: cuenta lo que ya se sabía, sin prenderlo
+                for clave, guardado in self.guardados.items():
+                    if Path(clave).is_relative_to(carpeta):
+                        vivos.add(clave)
+                        resumenes.append({**guardado["resumen"], "trabajando": False})
+                continue
+            try:
+                proyectos += [p for p in carpeta.iterdir() if p.is_dir()]
+            except OSError:
+                pass
         for proyecto in proyectos:
             try:
                 archivos = list(proyecto.glob("*.jsonl"))

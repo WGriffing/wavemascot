@@ -55,10 +55,17 @@ class Instalador(unittest.TestCase):
         self.falso_escritorio.start()
         self.sin_procesos = mock.patch.object(instalador, "detener_procesos", lambda destino: None)
         self.sin_procesos.start()
+        # En Windows, nunca las distribuciones de WSL de verdad (test_wsl.py prueba eso con archivos de mentira).
+        self.sin_wsl = mock.patch.object(instalador.wsl, "_listar", lambda *opciones: [])
+        self.sin_wsl.start()
+        self.sin_guiones = mock.patch.object(instalador.wsl, "comando", mock.Mock(side_effect=AssertionError("WSL")))
+        self.sin_guiones.start()
         self.cwd = os.getcwd()
 
     def tearDown(self):
         os.chdir(self.cwd)
+        self.sin_guiones.stop()
+        self.sin_wsl.stop()
         self.sin_procesos.stop()
         self.falso_escritorio.stop()
         self.entorno.stop()

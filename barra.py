@@ -182,7 +182,7 @@ class Lector(threading.Thread):
         self.uso: dict | None = None     # tokens de las últimas 5 horas y 7 días (cada medio minuto)
         self.listo = threading.Event()
         self.parar = threading.Event()
-        self.analisis = estadisticas.Analisis(monitor.carpeta, m.CONFIG_DIR / "cache" / "uso.json")
+        self.analisis = estadisticas.Analisis(monitor.carpetas, m.CONFIG_DIR / "cache" / "uso.json")
         self.analisis.cancelado = self.parar.is_set
 
     def run(self) -> None:

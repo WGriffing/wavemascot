@@ -45,7 +45,7 @@ else {
     # Se corre una copia: el original se borra junto con la carpeta del programa.
     $copia = Join-Path $env:TEMP "wavemascot-uninstall-$PID"
     New-Item -ItemType Directory -Force -Path $copia | Out-Null
-    foreach ($a in 'instalador.py', 'idiomas.py') {
+    foreach ($a in 'instalador.py', 'idiomas.py', 'wsl.py') {
         if (Test-Path (Join-Path $origen $a)) { Copy-Item -LiteralPath (Join-Path $origen $a) -Destination $copia -Force }
     }
     try {

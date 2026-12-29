@@ -340,6 +340,28 @@ TEXTOS: dict[str, dict[str, str]] = {
               "~/.claude/settings.json sem mexer nos que você já tem (antes é salvo um backup)."},
     "No se pudo completar:\n\n{error}": {"en": "Couldn't finish:\n\n{error}", "pt": "Não foi possível concluir:\n\n{error}"},
     "Listo.": {"en": "Done.", "pt": "Pronto."},
+    # --- WSL (instalador.py) ---
+    "WSL {distro}: no tiene Claude Code ({carpeta}), no la toco": {
+        "en": "WSL {distro}: Claude Code not found ({carpeta}), leaving it alone",
+        "pt": "WSL {distro}: não tem o Claude Code ({carpeta}), não vou mexer"},
+    "WSL {distro}: conectada, hooks en {ruta} (backup: {copia})": {
+        "en": "WSL {distro}: connected, hooks in {ruta} (backup: {copia})",
+        "pt": "WSL {distro}: conectada, hooks em {ruta} (backup: {copia})"},
+    "WSL {distro}: no se pudo conectar ({error})": {
+        "en": "WSL {distro}: couldn't connect ({error})",
+        "pt": "WSL {distro}: não foi possível conectar ({error})"},
+    "WSL {distro}: hooks quitados de {ruta}": {
+        "en": "WSL {distro}: hooks removed from {ruta}",
+        "pt": "WSL {distro}: hooks removidos de {ruta}"},
+    "WSL {distro}: no se pudieron quitar los hooks ({error}); sin WaveMascot no hacen nada": {
+        "en": "WSL {distro}: couldn't remove the hooks ({error}); without WaveMascot they do nothing",
+        "pt": "WSL {distro}: não foi possível remover os hooks ({error}); sem o WaveMascot eles não fazem nada"},
+    "WSL se conecta desde Windows, con WaveMascot instalado ahí": {
+        "en": "WSL is connected from Windows, with WaveMascot installed there",
+        "pt": "O WSL é conectado a partir do Windows, com o WaveMascot instalado lá"},
+    "WSL: no hay ninguna distribución para cambiar": {
+        "en": "WSL: no distribution to change",
+        "pt": "WSL: não há nenhuma distribuição para alterar"},
     # --- versiones nuevas (actualizacion.py) -----------------------------------------------
     "¡Hay una versión nueva de WaveMascot!": {"en": "There's a new version of WaveMascot!",
                                               "pt": "Tem uma versão nova do WaveMascot!"},

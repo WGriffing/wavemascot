@@ -22,12 +22,14 @@ param(
     # Python interpreter to use (default: the "py" launcher or "python" on PATH).
     [string]$Python = '',
     # No tray icon when Windows starts.
-    [Alias('NoStartup')][switch]$SinInicio
+    [Alias('NoStartup')][switch]$SinInicio,
+    # Don't add the hooks inside the WSL distributions that are running.
+    [Alias('NoWsl')][switch]$SinWsl
 )
 
 $ErrorActionPreference = 'Stop'
 $Origen = $PSScriptRoot
-$Archivos = 'mascota.py', 'ajustes.py', 'bandeja.py', 'sprites.py', 'ventanas.py', 'ventana_ajustada.py', 'instalador.py', 'idiomas.py', 'actualizacion.py', 'marco.py', 'animacion.py', 'seguimiento.py', 'agentes.py', 'otras_sesiones.py', 'barra.py', 'estadisticas.py', 'paneles.py', 'ojos.py', 'pedidos.py', 'aviso_isla.py', 'repos.py', 'proyectos.py', 'wrapped.py',
+$Archivos = 'mascota.py', 'ajustes.py', 'bandeja.py', 'sprites.py', 'ventanas.py', 'ventana_ajustada.py', 'instalador.py', 'idiomas.py', 'actualizacion.py', 'marco.py', 'animacion.py', 'seguimiento.py', 'agentes.py', 'otras_sesiones.py', 'barra.py', 'estadisticas.py', 'paneles.py', 'ojos.py', 'pedidos.py', 'aviso_isla.py', 'repos.py', 'proyectos.py', 'wsl.py', 'wrapped.py',
             'uninstall.ps1', 'requirements.txt', 'LICENSE'
 
 function Correr([string]$exe, [string[]]$argumentos, [switch]$Callado) {
@@ -90,6 +92,7 @@ if (-not $mismaCarpeta) {
 $argumentos = @((Join-Path $Destino 'instalador.py'), 'configurar', '--tipo', 'fuente',
                 '--destino', $Destino, '--claude-dir', $ClaudeDir)
 if ($SinInicio) { $argumentos += '--sin-inicio' }
+if ($SinWsl) { $argumentos += '--sin-wsl' }
 Ejecutar $py $argumentos
 
 if (-not $SinInicio) {

@@ -4,6 +4,7 @@
     python instalador.py configurar --destino DIR [--claude-dir DIR] [--sin-inicio]
     python instalador.py desinstalar [--destino DIR] [--claude-dir DIR] [--borrar-config] [--silencioso]
     python instalador.py detener --destino DIR
+    python instalador.py conectar-wsl|desconectar-wsl [--destino DIR] [--distro NOMBRE]
     WaveMascot-Setup.exe [--destino DIR] [--claude-dir DIR] [--sin-inicio] [--silencioso]
 
 Agrega los hooks a ~/.claude/settings.json sin tocar los que ya tenías (guarda un backup
@@ -36,6 +37,8 @@ import time
 import zipfile
 from datetime import datetime
 from pathlib import Path
+
+import wsl
 
 try:
     import idiomas
@@ -78,7 +81,7 @@ ARCHIVOS_FUENTE = ("mascota.py", "ajustes.py", "bandeja.py", "sprites.py", "vent
                    "ventana_ajustada.py", "instalador.py",
                    "idiomas.py", "actualizacion.py", "marco.py",
                    "animacion.py", "seguimiento.py", "agentes.py", "otras_sesiones.py", "barra.py", "estadisticas.py", "paneles.py", "ojos.py", "pedidos.py", "aviso_isla.py",
-                   "repos.py", "proyectos.py", "wrapped.py")
+                   "repos.py", "proyectos.py", "wrapped.py", "wsl.py")
 
 
 class ErrorInstalacion(Exception):
@@ -207,8 +210,13 @@ def leer_json(ruta: Path) -> dict | None:
     """None si no existe. Si existe pero no es JSON válido, no se toca: se avisa y se corta."""
     if not ruta.exists():
         return None
+    return interpretar_json(ruta.read_bytes(), ruta)
+
+
+def interpretar_json(texto: str | bytes, ruta) -> dict:
     try:
-        texto = ruta.read_text(encoding="utf-8-sig")
+        if isinstance(texto, bytes):
+            texto = texto.decode("utf-8-sig")
         if not texto.strip():
             return {}
         datos = json.loads(texto)
@@ -237,14 +245,17 @@ def escribir_json(ruta: Path, datos: dict) -> Path | None:
     salto = "\r\n" if copia and b"\r\n" in copia.read_bytes() else "\n"
     ruta.parent.mkdir(parents=True, exist_ok=True)
     temporal = ruta.with_name(f"{ruta.name}.{os.getpid()}.tmp")
-    texto = json.dumps(datos, indent=2, ensure_ascii=False) + "\n"
     try:
-        contenido = texto.replace("\n", salto).encode("utf-8")
+        contenido = a_texto(datos, salto).encode("utf-8")
     except UnicodeEncodeError:  # medio emoji (\ud83d): solo se puede guardar escapado, como estaba
         contenido = (json.dumps(datos, indent=2) + "\n").replace("\n", salto).encode("ascii")
     temporal.write_bytes(contenido)
     os.replace(temporal, ruta)
     return copia
+
+
+def a_texto(datos: dict, salto: str) -> str:
+    return (json.dumps(datos, indent=2, ensure_ascii=False) + "\n").replace("\n", salto)
 
 
 def separar_hooks(grupos: list, es_quitable) -> tuple[list, list]:
@@ -266,14 +277,16 @@ def separar_hooks(grupos: list, es_quitable) -> tuple[list, list]:
 
 
 def agregar_hooks(settings: dict, tipo: str, destino: Path, tambien=(), eventos=None,
-                  agente: str = "") -> tuple[dict, dict]:
+                  agente: str = "", comando=None, propio=None) -> tuple[dict, dict]:
     """Devuelve (settings con los hooks de esos eventos (por defecto HOOKS, los de Claude Code), hooks de versiones
     anteriores de la mascota que se reemplazaron). Los reemplazados vuelven a su lugar al desinstalar. tambien: otras carpetas de esta
-    misma instalación (WaveMascot.app que se movió de lugar), cuyos hooks no hay que reponer."""
+    misma instalación (WaveMascot.app que se movió de lugar), cuyos hooks no hay que reponer.
+    comando(estado) y propio(hook): los de WSL, que se escriben distinto (conectar_wsl)."""
     s = json.loads(json.dumps(settings))  # copia: el original no se toca
     if not isinstance(s.get("hooks"), dict):
         s["hooks"] = {}
-    propias = [de_esta_instalacion(d) for d in (destino, *tambien)]
+    propias = [propio] if propio else [de_esta_instalacion(d) for d in (destino, *tambien)]
+    comando = comando or (lambda estado: comando_hook(tipo, destino, estado, agente))
     reemplazados = {}
     for evento, (estado, timeout, asincrono) in (eventos or HOOKS).items():
         grupos = s["hooks"].get(evento)
@@ -281,15 +294,14 @@ def agregar_hooks(settings: dict, tipo: str, destino: Path, tambien=(), eventos=
         viejos = [{**g, "hooks": [h for h in g["hooks"] if not any(p(h) for p in propias)]} for g in sacados]
         if any(g["hooks"] for g in viejos):
             reemplazados[evento] = [g for g in viejos if g["hooks"]]
-        hook = {"type": "command", "command": comando_hook(tipo, destino, estado, agente),
-                "timeout": timeout}
+        hook = {"type": "command", "command": comando(estado), "timeout": timeout}
         if asincrono:
             hook["async"] = True
         s["hooks"][evento] = grupos + [{"hooks": [hook]}]
     return s, reemplazados
 
 
-def quitar_hooks(settings: dict, manifiesto: dict, destino: Path) -> dict:
+def quitar_hooks(settings: dict, manifiesto: dict, destino: Path, propio=None) -> dict:
     """Saca los hooks de esta instalación y repone los de versiones anteriores que había
     reemplazado. Los eventos (y la clave "hooks") que no existían antes de instalar se borran
     si quedan vacíos; los que ya estaban se respetan aunque queden vacíos."""
@@ -300,7 +312,7 @@ def quitar_hooks(settings: dict, manifiesto: dict, destino: Path) -> dict:
     previos = set(manifiesto.get("eventos_previos") or [])
     for evento in list(hooks):
         if isinstance(hooks[evento], list):
-            hooks[evento], _ = separar_hooks(hooks[evento], de_esta_instalacion(destino))
+            hooks[evento], _ = separar_hooks(hooks[evento], propio or de_esta_instalacion(destino))
     for evento, grupos in (manifiesto.get("reemplazados") or {}).items():
         actuales = hooks.get(evento) if isinstance(hooks.get(evento), list) else []
         hooks[evento] = actuales + [g for g in grupos if g not in actuales]
@@ -600,6 +612,91 @@ def detener_procesos(destino: Path) -> None:
                    capture_output=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
 
+# --- WSL: los hooks adentro de cada distribución ------------------------------------------
+
+def programa_en_wsl(tipo: str, destino: Path) -> list[str]:
+    """Lo mismo que lanzador(), con las rutas de Windows; la primera (el .exe) hay que verla desde Linux."""
+    return [Path(p).as_posix() if i else p for i, p in enumerate(lanzador(tipo, destino, "mascota"))]
+
+
+def comando_hook_wsl(distro: str, partes: list[str], estado: str) -> str:
+    """El hook para el settings.json de adentro: corre el .exe de Windows por su ruta de Linux (/mnt/c/...).
+    Si WaveMascot ya no está (se desinstaló con la distribución apagada) no hace nada."""
+    comando = " ".join(shlex.quote(p) for p in [*partes, "--estado", estado, "--wsl", distro])
+    return f"[ -e {shlex.quote(partes[0])} ] && {comando} || true"
+
+
+def es_hook_de_wsl(hook) -> bool:
+    return es_hook_nuestro(hook) and " --wsl " in comando_normalizado(hook)
+
+
+def leer_settings_wsl(distro: str, ruta: str) -> dict | None:
+    texto = wsl.leer_archivo(distro, ruta)
+    return None if texto is None else interpretar_json(texto, f"{distro}:{ruta}")
+
+
+def conectar_wsl(tipo: str, destino: Path, distros: list[str] | None = None) -> list[str]:
+    """Agrega los hooks al settings.json de cada distribución (todas las que están corriendo, si no se dice
+    cuáles) y las anota para que la barra lea sus sesiones. Un problema con una no frena a las demás."""
+    informe, anotadas = [], wsl.conectadas()
+    for distro in wsl.para_conectar() if distros is None else distros:
+        try:
+            partes = programa_en_wsl(tipo, destino.resolve())
+            visto = wsl.mirar(distro, partes[0])
+            if not visto["existe"]:
+                informe.append(t("WSL {distro}: no tiene Claude Code ({carpeta}), no la toco", distro=distro,
+                                 carpeta=visto["claude"]))
+                continue
+            partes[0] = visto["programa"]
+            ruta = f"{visto['claude'].rstrip('/')}/settings.json"
+            previo = leer_settings_wsl(distro, ruta)
+            base, anterior = previo or {}, anotadas.get(distro) or {}
+            nuevo, reemplazados = agregar_hooks(base, tipo, destino,
+                                                comando=lambda estado: comando_hook_wsl(distro, partes, estado),
+                                                propio=es_hook_de_wsl)
+            ficha = {
+                "claude": visto["claude"], "destino": str(destino.resolve()),
+                "creado_settings": anterior.get("creado_settings", previo is None),
+                "tenia_hooks": anterior.get("tenia_hooks", isinstance(base.get("hooks"), dict)),
+                "eventos_previos": anterior.get("eventos_previos", list(base.get("hooks") or {})
+                                                if isinstance(base.get("hooks"), dict) else []),
+                "reemplazados": {**(anterior.get("reemplazados") or {}), **reemplazados},
+            }
+            # Se anota antes de escribir: si algo falla a mitad de camino, desinstalar igual sabe qué revisar.
+            anotadas[distro] = ficha
+            wsl.guardar_conectadas(anotadas)
+            copia = "" if nuevo == previo else wsl.escribir_archivo(distro, ruta, a_texto(nuevo, "\n"))
+            informe.append(t("WSL {distro}: conectada, hooks en {ruta} (backup: {copia})", distro=distro, ruta=ruta,
+                             copia=copia or "-"))
+        except (wsl.ErrorWSL, ErrorInstalacion, OSError, ValueError) as e:
+            informe.append(t("WSL {distro}: no se pudo conectar ({error})", distro=distro, error=e))
+    return informe
+
+
+def desconectar_wsl(destino: Path, distros: list[str] | None = None) -> list[str]:
+    """Saca los hooks de esta instalación de las distribuciones conectadas y deja de leer sus sesiones."""
+    informe, anotadas = [], wsl.conectadas()
+    for distro, ficha in list(anotadas.items()):
+        if (distros is not None and distro not in distros) or ficha.get("destino") != str(destino.resolve()):
+            continue
+        ruta = f"{ficha['claude'].rstrip('/')}/settings.json"
+        try:
+            actual = leer_settings_wsl(distro, ruta)
+            if actual is not None:
+                limpio = quitar_hooks(actual, ficha, destino, propio=es_hook_de_wsl)
+                if not limpio and ficha.get("creado_settings"):
+                    wsl.borrar_archivo(distro, ruta)
+                elif limpio != actual:
+                    wsl.escribir_archivo(distro, ruta, a_texto(limpio, "\n"))
+            informe.append(t("WSL {distro}: hooks quitados de {ruta}", distro=distro, ruta=ruta))
+        except (wsl.ErrorWSL, ErrorInstalacion, OSError, ValueError) as e:  # la distribución se borró, por ejemplo
+            informe.append(t("WSL {distro}: no se pudieron quitar los hooks ({error}); sin WaveMascot no hacen nada",
+                             distro=distro, error=e))
+        del anotadas[distro]
+        wsl.guardar_conectadas(anotadas)
+    return informe
+
+
 # --- instalar / desinstalar -----------------------------------------------------------
 
 def conservar_mascota(anterior: dict) -> None:
@@ -630,7 +727,7 @@ def olvidar_telegram() -> None:
 
 
 def configurar(tipo: str, destino: Path, claude_dir: Path, sin_inicio: bool = False,
-               sin_extension: bool = False) -> list[str]:
+               sin_extension: bool = False, sin_wsl: bool = False) -> list[str]:
     """Hooks, /wavemascot, accesos directos y manifiesto (los archivos ya tienen que estar en destino)."""
     destino, claude_dir = destino.resolve(), claude_dir.resolve()
     ruta_settings = claude_dir / "settings.json"
@@ -738,6 +835,9 @@ def configurar(tipo: str, destino: Path, claude_dir: Path, sin_inicio: bool = Fa
             carpeta_menu().rmdir()
     ruta_manifiesto(destino).parent.mkdir(parents=True, exist_ok=True)
     ruta_manifiesto(destino).write_text(json.dumps(manifiesto, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    if sys.platform == "win32" and not sin_wsl:
+        # Al actualizar solo se renuevan las que ya estaban conectadas: no se suma ninguna sin pedirlo.
+        informe += conectar_wsl(tipo, destino, list(wsl.conectadas()) if anterior else None)
     return informe
 
 
@@ -756,6 +856,8 @@ def desinstalar(destino: Path, claude_dir: Path | None = None, borrar_config: bo
         informe += [x for x in [sacar_del_archivo(Path(codex["ruta"]), codex, destino)] if x]
     except (ErrorInstalacion, OSError) as e:
         informe.append(t("no se pudieron quitar los hooks de Codex: {error}", error=e))
+    if sys.platform == "win32":
+        informe += desconectar_wsl(destino)
     comando = claude_dir / "commands" / "wavemascot.md"
     if comando.exists() and MARCA in comando.read_text(encoding="utf-8", errors="replace"):
         comando.unlink()
@@ -815,7 +917,7 @@ def borrar_programa(destino: Path, manifiesto: dict) -> str:
     return t("carpeta {destino} borrada", destino=destino)
 
 
-def instalar_exe(destino: Path, claude_dir: Path, sin_inicio: bool) -> list[str]:
+def instalar_exe(destino: Path, claude_dir: Path, sin_inicio: bool, sin_wsl: bool = False) -> list[str]:
     """Instalador .exe: desempaqueta la app (app.zip, dentro del instalador) y la configura."""
     paquete = Path(getattr(sys, "_MEIPASS", Path(__file__).parent)) / "app.zip"
     if not paquete.exists():
@@ -829,7 +931,7 @@ def instalar_exe(destino: Path, claude_dir: Path, sin_inicio: bool) -> list[str]
             viejo.unlink()
     with zipfile.ZipFile(paquete) as z:
         z.extractall(destino)
-    informe = configurar("exe", destino, claude_dir, sin_inicio)
+    informe = configurar("exe", destino, claude_dir, sin_inicio, sin_wsl)
     if not sin_inicio:
         subprocess.Popen([str(destino / EXE), "bandeja"], cwd=destino,
                          creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP)
@@ -1068,12 +1170,15 @@ def dialogo_mac(texto: str, titulo: str, pregunta: bool) -> bool:
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     p = argparse.ArgumentParser(description=f"Instalador de {NOMBRE}")
-    p.add_argument("accion", nargs="?", choices=("instalar", "configurar", "desinstalar", "detener"), default="instalar")
+    p.add_argument("accion", nargs="?", choices=("instalar", "configurar", "desinstalar", "detener", "conectar-wsl",
+                                                 "desconectar-wsl"), default="instalar")
     p.add_argument("--tipo", choices=("fuente", "exe"), default="exe" if CONGELADO else "fuente")
     p.add_argument("--destino", type=Path)
     p.add_argument("--claude-dir", type=Path, help="carpeta de Claude Code (por defecto ~/.claude)")
     p.add_argument("--sin-inicio", action="store_true", help="sin ícono al iniciar Windows ni accesos del menú")
     p.add_argument("--sin-extension", action="store_true", help="Linux: sin la extensión de GNOME")
+    p.add_argument("--sin-wsl", action="store_true", help="no tocar las distribuciones de WSL")
+    p.add_argument("--distro", action="append", help="con conectar-wsl o desconectar-wsl: solo esa (se puede repetir)")
     p.add_argument("--borrar-config", action="store_true", help="al desinstalar, borrar también ~/.wavemascot")
     p.add_argument("--silencioso", action="store_true", help="sin cuadros de diálogo")
     p.add_argument("--dialogos", action="store_true", help=argparse.SUPPRESS)  # con cuadros aunque sea el código
@@ -1085,9 +1190,16 @@ def main(argv: list[str] | None = None) -> int:
         if a.accion == "detener":
             detener_procesos(a.destino)
             return 0
-        if a.accion == "configurar":
+        if a.accion in ("conectar-wsl", "desconectar-wsl"):
+            if sys.platform != "win32":
+                raise ErrorInstalacion(t("WSL se conecta desde Windows, con WaveMascot instalado ahí"))
+            destino = a.destino or destino_exe_por_defecto()
+            tipo = "exe" if (destino / EXE).exists() else "fuente"
+            informe = (conectar_wsl(tipo, destino, a.distro) if a.accion == "conectar-wsl"
+                       else desconectar_wsl(destino, a.distro)) or [t("WSL: no hay ninguna distribución para cambiar")]
+        elif a.accion == "configurar":
             informe = configurar(a.tipo, a.destino or Path(__file__).resolve().parent,
-                                 a.claude_dir or Path.home() / ".claude", a.sin_inicio, a.sin_extension)
+                                 a.claude_dir or Path.home() / ".claude", a.sin_inicio, a.sin_extension, a.sin_wsl)
         elif a.accion == "desinstalar":
             destino = a.destino or app_actual() or (Path(sys.executable).parent if CONGELADO
                                                     else Path(__file__).resolve().parent)
@@ -1114,7 +1226,7 @@ def main(argv: list[str] | None = None) -> int:
             destino = a.destino or destino_exe_por_defecto()
             if interactivo and not confirmar_instalacion(destino):
                 return 0
-            informe = instalar_exe(destino, a.claude_dir or Path.home() / ".claude", a.sin_inicio)
+            informe = instalar_exe(destino, a.claude_dir or Path.home() / ".claude", a.sin_inicio, a.sin_wsl)
     except (ErrorInstalacion, OSError, subprocess.SubprocessError) as e:
         if interactivo:
             mensaje(t("No se pudo completar:\n\n{error}", error=e), f"{NOMBRE}: error")

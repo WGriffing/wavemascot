@@ -28,16 +28,24 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+import wsl
+
 ACTIVA = 30 * 60          # una sesión sin cambios en su transcript por más de esto ya no se muestra
 COLGADA = 15 * 60         # "trabajando" pero sin escribir nada en este tiempo: se cortó (se cerró la terminal)
 HERRAMIENTA_LARGA = 2 * 3600  # una herramienta sin terminar puede tardar esto sin que el turno se dé por cortado
 AGENTE_VIVO = 10 * 60    # un subagente sin escribir en este tiempo ya no cuenta como activo
+CADA_WSL, CADA_WSL_QUIETA = 3.0, 10.0  # cada cuánto se miran los de WSL (con y sin sesiones): es un disco de red
 MAX_HISTORIAL = 800
 MAX_PASOS = 400           # herramientas de un turno que se anotan (para estimar cuánto falta)
 
 
 def carpeta_claude() -> Path:
     return Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+
+
+def carpetas_projects() -> list[Path]:
+    """Dónde hay transcripts: los de esta compu y los de cada distribución de WSL conectada (wsl.py)."""
+    return [carpeta_claude() / "projects", *wsl.carpetas_projects()]
 
 
 def hora(texto) -> float | None:
@@ -585,7 +593,9 @@ class Monitor:
         """Sin carpetas, las de siempre de cada agente. Con la de Claude Code sola (las pruebas), nada más esa."""
         import otras_sesiones
 
-        self.carpeta = carpeta or carpeta_claude() / "projects"
+        self.carpetas = (lambda: [carpeta]) if carpeta else carpetas_projects
+        self.vistas: dict[Path, tuple[float, list]] = {}  # carpeta de WSL -> (cuándo se miró, archivos recientes)
+        self.de_agentes: dict[Path, tuple[int, int]] = {}  # lo último que se supo de los subagentes de cada una
         self.codex = otras_sesiones.SesionesCodex(codex) if codex or not carpeta else None
         self.leer_cursor = ((lambda ahora: otras_sesiones.sesiones_cursor(ahora, cursor)) if cursor or not carpeta
                             else lambda ahora: [])
@@ -597,9 +607,32 @@ class Monitor:
         self.cancelado = lambda: False  # el Lector lo cambia: apagar la barra corta el aprendizaje
 
     def archivos_recientes(self, ahora: float, ventana: float) -> list[tuple[float, Path]]:
+        """Los transcripts que cambiaron hace menos de `ventana`, el más nuevo primero, de todas las carpetas."""
+        return sorted((par for carpeta in self.carpetas() if wsl.se_puede_leer(carpeta)
+                       for par in self.archivos_de(carpeta, ahora, ventana)), reverse=True)
+
+    def por_leer(self, ahora: float) -> list[tuple[Path, bool]]:
+        """(transcript, si toca leerlo en esta vuelta) de cada sesión reciente. Los de WSL se leen más
+        espaciado, y nunca si la distribución se apagó."""
+        salida, reloj = [], time.monotonic()
+        for carpeta in self.carpetas():
+            if not wsl.es_wsl(carpeta):
+                salida += [(a, True) for _, a in self.archivos_de(carpeta, ahora, ACTIVA)]
+                continue
+            cuando, archivos = self.vistas.get(carpeta, (-math.inf, []))
+            toca = reloj - cuando >= (CADA_WSL if archivos else CADA_WSL_QUIETA)
+            if toca:
+                archivos = ([a for _, a in self.archivos_de(carpeta, ahora, ACTIVA)]
+                            if wsl.se_puede_leer(carpeta) else [])
+                self.vistas[carpeta] = (time.monotonic(), archivos)
+            salida += [(a, toca) for a in archivos]
+        return salida
+
+    @staticmethod
+    def archivos_de(carpeta: Path, ahora: float, ventana: float) -> list[tuple[float, Path]]:
         recientes = []
         try:
-            proyectos = [p for p in self.carpeta.iterdir() if p.is_dir()]
+            proyectos = [p for p in carpeta.iterdir() if p.is_dir()]
         except OSError:
             return []
         for proyecto in proyectos:
@@ -610,7 +643,7 @@ class Monitor:
                         recientes.append((mtime, archivo))
             except OSError:
                 continue
-        return sorted(recientes, reverse=True)
+        return recientes
 
     def aprender_del_pasado(self, dias: int = 45, maximo_archivos: int = 150,
                             maximo_bytes: int = 800_000_000) -> None:
@@ -678,12 +711,13 @@ class Monitor:
         ahora = ahora or time.time()
         sesiones = []
         vivos = set()
-        for _, archivo in self.archivos_recientes(ahora, ACTIVA):
+        for archivo, toca in self.por_leer(ahora):
             vivos.add(archivo)
             t = self.transcripts.get(archivo)
             if t is None:
                 t = self.transcripts[archivo] = Transcript(archivo)
-            t.leer()
+            if toca:
+                t.leer()
             proy = Path(t.cwd).name if t.cwd else archivo.parent.name
             self.aprender(t, proy)
             # Claude Code toca transcripts viejos al abrir la app (costo, último mensaje) con líneas sin hora:
@@ -693,10 +727,13 @@ class Monitor:
             agentes = self.agentes.get(archivo)
             if agentes is None:
                 agentes = self.agentes[archivo] = Agentes(archivo.with_suffix("") / "subagents")
-            sesiones.append(self.fila(t, proy, ahora, "claude", *agentes.actualizar(ahora)))
+            if toca or archivo not in self.de_agentes:
+                self.de_agentes[archivo] = agentes.actualizar(ahora)
+            sesiones.append(self.fila(t, proy, ahora, "claude", *self.de_agentes[archivo]))
         for viejo in set(self.transcripts) - vivos:  # las que ya no están activas se olvidan
             self.transcripts.pop(viejo, None)
             self.agentes.pop(viejo, None)
+            self.de_agentes.pop(viejo, None)
         for t, activos, tokens in self.codex.leer(ahora) if self.codex else ():
             proy = Path(t.cwd).name if t.cwd else "Codex"
             self.aprender(t, proy)
