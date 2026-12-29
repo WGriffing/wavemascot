@@ -553,6 +553,8 @@ TEXTOS: dict[str, dict[str, str]] = {
     'aprendiendo tus tiempos': {
         "en": 'learning your timings',
         "pt": 'aprendendo seus tempos'},
+    "sin leer": {"en": "unread", "pt": "não lida"},
+    "{n} sin leer": {"en": "{n} unread", "pt": "{n} não lidas"},
     'en espera': {
         "en": 'waiting',
         "pt": 'em espera'},

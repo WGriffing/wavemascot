@@ -1,7 +1,8 @@
 """El atajo de teclado para ir a la sesión que avisó (Ctrl+Alt+J; se cambia con "atajo" en config.json).
 
-El hook anota cada aviso que se muestra en ~/.wavemascot/sin_ver/<sesión>.json. El atajo va a la más reciente y la
-da por vista: apretarlo de nuevo sigue con la anterior. También se da por vista al ir con un clic o al escribirle.
+El hook anota en ~/.wavemascot/sin_ver/<sesión>.json cada sesión que termina o pide algo sin que la estés mirando
+(se avise o no); la isla las muestra como "sin leer". El atajo va a la más reciente y la
+da por vista: apretarlo de nuevo sigue con la anterior. También se da por vista al ir con un clic, al abrir su pestaña o al escribirle.
 
 Windows avisa solo de esa combinación (RegisterHotKey): no se mira ninguna otra tecla."""
 
@@ -19,7 +20,8 @@ import mascota as m
 import terminal
 
 SIN_VER = m.CONFIG_DIR / "sin_ver"
-VENCE = 12 * 3600
+VENCE = 7 * 86400
+SIN_LISTA = 12 * 3600  # si la isla no la tiene en su lista, se olvida antes
 MODIFICADORES = {"alt": 0x1, "ctrl": 0x2, "shift": 0x4, "win": 0x8}
 WM_HOTKEY, WM_QUIT, SIN_REPETIR = 0x0312, 0x0012, 0x4000
 
@@ -45,14 +47,14 @@ def _archivo(sesion: str) -> Path | None:
     return SIN_VER / f"{limpia}.json" if limpia else None
 
 
-def anotar(sesion: str, ventana: int, chat: str, enlace: str = "") -> None:
+def anotar(sesion: str, ventana: int, chat: str, enlace: str = "", permiso: bool = False) -> None:
     archivo = _archivo(sesion)
     if not archivo:
         return
     try:
         SIN_VER.mkdir(parents=True, exist_ok=True)
         temporal = archivo.with_name(f"{archivo.stem}.{os.getpid()}.tmp")
-        temporal.write_text(json.dumps({"ventana": int(ventana or 0), "chat": chat, "enlace": enlace,
+        temporal.write_text(json.dumps({"ventana": int(ventana or 0), "chat": chat, "enlace": enlace, "permiso": permiso,
                                         "cuando": time.time()}), encoding="utf-8")
         os.replace(temporal, archivo)
     except OSError as e:
@@ -68,21 +70,50 @@ def vista(sesion: str) -> None:
         pass
 
 
-def siguiente() -> dict | None:
-    """La que avisó último y todavía no se vio (queda como vista). La que ya se está mirando se saltea."""
-    lista = []
+def sin_ver() -> dict[str, dict]:
+    """{sesión: lo anotado} de las que terminaron o piden algo y todavía no miraste."""
+    salida = {}
     for archivo in SIN_VER.glob("*.json"):
         try:
             datos = json.loads(archivo.read_text(encoding="utf-8"))
             datos = {"sesion": archivo.stem, "ventana": int(datos["ventana"]), "chat": str(datos["chat"]),
-                     "enlace": str(datos.get("enlace") or ""), "cuando": float(datos["cuando"])}
+                     "enlace": str(datos.get("enlace") or ""), "permiso": bool(datos.get("permiso")),
+                     "cuando": float(datos["cuando"])}
+        except FileNotFoundError:
+            continue
         except (OSError, ValueError, KeyError, TypeError):
-            datos = {"sesion": archivo.stem, "cuando": 0.0}
-        lista.append(datos)
-    for datos in sorted(lista, key=lambda d: -d["cuando"]):
+            vista(archivo.stem)
+            continue
+        if time.time() - datos["cuando"] < VENCE:
+            salida[archivo.stem] = datos
+        else:
+            vista(archivo.stem)
+    return salida
+
+
+def marcar(sesiones: list[dict]) -> None:
+    """Le pone "sin_ver" a cada sesión de la isla y deja esas primero. La que se está mirando (se haya llegado
+    como se haya llegado) queda vista."""
+    notas = sin_ver()
+    for s in sesiones:
+        nota = notas.pop(s["id"], None)
+        titulo = s.get("titulo") or (nota or {}).get("chat") or ""
+        if nota and titulo and terminal.mirando(s.get("ventana") or nota["ventana"], titulo):
+            vista(s["id"])
+            nota = None
+        # Si volvió a trabajar sola no hay nada que mirar todavía, salvo que esté frenada en un permiso.
+        s["sin_ver"] = bool(nota) and (nota["permiso"] or not s["trabajando"])
+    for sesion, nota in notas.items():  # ya no está en la lista (se cerró su terminal)
+        if time.time() - nota["cuando"] > SIN_LISTA:
+            vista(sesion)
+    sesiones.sort(key=lambda s: not s["sin_ver"])
+
+
+def siguiente() -> dict | None:
+    """La que avisó último y todavía no se vio (queda como vista). La que ya se está mirando se saltea."""
+    for datos in sorted(sin_ver().values(), key=lambda d: -d["cuando"]):
         vista(datos["sesion"])
-        if time.time() - datos["cuando"] < VENCE and not (
-                datos["chat"] and terminal.mirando(datos["ventana"], datos["chat"])):
+        if not (datos["chat"] and terminal.mirando(datos["ventana"], datos["chat"])):
             return datos
     return None
 

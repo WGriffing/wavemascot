@@ -209,6 +209,7 @@ class Lector(threading.Thread):
                     s["chat_abierto"] = chat_de(s["id"])
                     s["ventana"] = ventana_de(s["id"]) or (
                         otra if s["titulo"] and not s["chat_abierto"] and s.get("agente", "claude") == "claude" else 0)
+                atajo.marcar(sesiones)
                 self.foto = (time.time(), sesiones)
                 self.listo.set()
             except Exception as e:
@@ -1029,8 +1030,12 @@ class Barra(VentanaAjustada, QWidget):
         agentes = sum(s["agentes"] for s in self.sesiones)
         if agentes:
             resto.append(t("1 agente") if agentes == 1 else t("{n} agentes", n=agentes))
+        sin_ver = sum(bool(s.get("sin_ver")) for s in self.sesiones)
         if not trabajando:
-            return (t("Sin sesiones activas") if not n else t("En espera")), " · ".join(resto)
+            return (t("Sin sesiones activas") if not n else t("{n} sin leer", n=sin_ver) if sin_ver
+                    else t("En espera")), " · ".join(resto)
+        if sin_ver:
+            resto.insert(0, t("{n} sin leer", n=sin_ver))
         if not self.isla["tiempo"]:
             return t("Trabajando"), " · ".join(resto)
         con_eta = [s for s in trabajando if s["id"] in self.eta]
@@ -1460,6 +1465,7 @@ class Barra(VentanaAjustada, QWidget):
                 self.quitar(s, punto)
             elif s and que == "sesion" and self.se_puede_saltar(s):  # salta a donde corre
                 atajo.vista(s["id"])
+                s["sin_ver"] = False
                 if terminal.ir(s["ventana"], s.get("titulo") or "", s.get("chat_abierto") or ""):
                     self.abrir(False)
 
@@ -1472,6 +1478,7 @@ class Barra(VentanaAjustada, QWidget):
 
     def quitar(self, s: dict, punto: QPointF) -> None:
         """La × de una sesión en espera: sale de la isla hasta que se vuelva a mover."""
+        atajo.vista(s["id"])
         self.quitadas[s["id"]] = s.get("ultima") or time.time()
         self.sesiones = seguimiento.visibles(self.crudas, self.quitadas)
         self.cruces = []
@@ -1684,13 +1691,19 @@ class Barra(VentanaAjustada, QWidget):
         p.drawLine(QPointF(r.left() + 10, r.top() + 0.8), QPointF(r.right() - 10, r.top() + 0.8))
         p.restore()
 
+    @staticmethod
+    def color_sin_ver(col: dict) -> QColor:
+        return QColor(166, 106, 0) if col["claro"] else AMARILLO  # el amarillo no se lee sobre blanco
+
     def punto_estado(self, p: QPainter, centro: QPointF, s: dict | None, col: dict, radio: float = 4.0) -> None:
         if s is None:
             color, latido = QColor(150, 150, 160), 0.0
+        elif s.get("sin_ver"):
+            color, latido = self.color_sin_ver(col), 0.0
         elif s["trabajando"]:
             color, latido = col["acento"], 0.5 + 0.5 * math.sin(self.fase * 4.0)
         else:
-            color, latido = QColor(96, 200, 140), 0.0
+            color, latido = con_alfa(col["texto"], 0.25), 0.0
         if latido:
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(con_alfa(color, 0.28 * (1 - latido)))
@@ -1893,6 +1906,8 @@ class Barra(VentanaAjustada, QWidget):
                   t("{tokens} tokens", tokens=seguimiento.formato_tokens(total))]
         if agentes:
             partes.append(t("1 agente") if agentes == 1 else t("{n} agentes", n=agentes))
+        if sin_ver := sum(bool(s.get("sin_ver")) for s in self.sesiones):
+            partes.insert(0, t("{n} sin leer", n=sin_ver))
         p.setFont(m.fuente(8))
         p.setPen(col["tenue"])
         p.drawText(QRectF(izq_texto, r.top() + 30, 260, 16), Qt.AlignmentFlag.AlignVCenter, " · ".join(partes))
@@ -2027,7 +2042,10 @@ class Barra(VentanaAjustada, QWidget):
         self.punto_estado(p, QPointF(f.left() + 4, f.top() + 19), s, col, 3.6)
         ahora = time.time()
         # Derecha: cuánto falta (o desde cuándo espera).
-        if s["trabajando"]:
+        sin_ver = s.get("sin_ver", False)
+        if sin_ver:
+            grande, chico = t("sin leer"), t("hace {tiempo}", tiempo=corto(ahora - s["ultima"]))
+        elif s["trabajando"]:
             if s["id"] in self.eta:
                 grande, chico = "~" + corto(self.eta[s["id"]]), t("faltan")
             else:
@@ -2041,7 +2059,7 @@ class Barra(VentanaAjustada, QWidget):
         p.setFont(m.fuente(10, QFont.Weight.DemiBold))
         fm = QFontMetricsF(p.font())
         ancho_der = max(fm.horizontalAdvance(grande), QFontMetricsF(m.fuente(7)).horizontalAdvance(chico)) + 4
-        p.setPen(col["texto"] if s["trabajando"] else col["tenue"])
+        p.setPen(self.color_sin_ver(col) if sin_ver else col["texto"] if s["trabajando"] else col["tenue"])
         p.drawText(QRectF(f.right() - ancho_der, f.top() + 9, ancho_der, 20),
                    Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, grande)
         p.setFont(m.fuente(7))
@@ -2052,7 +2070,7 @@ class Barra(VentanaAjustada, QWidget):
         titulo = s["titulo"] or s["proyecto"]
         ancho_txt = f.width() - 14 - ancho_der - 12
         p.setFont(m.fuente(9, QFont.Weight.DemiBold))
-        p.setPen(col["texto"])
+        p.setPen(col["texto"] if sin_ver or s["trabajando"] else col["tenue"])  # las que ya viste, apagadas
         p.drawText(QRectF(f.left() + 14, f.top() + 9, ancho_txt, 20), Qt.AlignmentFlag.AlignVCenter,
                    QFontMetricsF(p.font()).elidedText(titulo, Qt.TextElideMode.ElideRight, ancho_txt))
         datos = []

@@ -681,6 +681,15 @@ def en_franja(desde: str, hasta: str, ahora: datetime | None = None) -> bool:
     return a <= minuto < b if a <= b else minuto >= a or minuto < b
 
 
+ESPERAN_ALGO = ("Stop", "StopFailure", "Notification", "PermissionRequest")  # después de estos, te toca a vos
+
+
+def sigue_esperando(evento: dict) -> bool:
+    """El recordatorio de Claude Code al minuto de terminar: no es algo nuevo (quizás ya la miraste)."""
+    return (evento.get("notification_type") == "idle_prompt"
+            or "waiting for your input" in str(evento.get("message") or "").lower())
+
+
 def motivo_para_no_avisar(config: dict, evento: dict, estado: str, duracion: float | None,
                           anfitriona: int) -> str:
     """Devuelve por qué no hay que mostrar este aviso, o "" si hay que mostrarlo."""
@@ -2415,6 +2424,12 @@ def main() -> int:
             motivo = motivo or "no hay escritorio donde mostrarlo"
         if nombre == "PermissionRequest" and evento.get("tool_name") in NO_SE_APRUEBAN:
             motivo = motivo or f"{evento.get('tool_name')} se responde en la terminal"
+        if nombre in ESPERAN_ALGO and not args.forzar and not sigue_esperando(evento):  # aunque no se avise
+            titulo = titulo_del_chat(evento) or evento.get("session_title") or ""
+            if not terminal.mirando(anfitriona, titulo):
+                import atajo
+                atajo.anotar(evento.get("session_id") or "", anfitriona, titulo, chat_abierto,
+                             nombre == "PermissionRequest" or evento.get("notification_type") == "permission_prompt")
         compania = config["mascota"] and config["modo"] == "compania"
         # La compañera igual cambia de cara (sin sonido ni cartel), salvo eventos apagados o permisos.
         silencioso = bool(motivo) and compania and "desactivado" not in motivo and nombre != "PermissionRequest"
@@ -2449,8 +2464,6 @@ def main() -> int:
         if motivo and not silencioso:
             log(f"evento={nombre} estado={estado}: no se avisa porque {motivo}")
             if isla:  # el cartel no se muestra, pero la isla sí espera
-                import atajo
-                atajo.anotar(isla["sesion"], anfitriona, isla["chat"], chat_abierto)
                 responder_permiso(None, config["espera_permiso"], isla)
             return 0
 
@@ -2474,9 +2487,6 @@ def main() -> int:
             "sesion": evento.get("session_id") or "",
             **apariencia(config),
         }
-        if evento and not silencioso and not args.forzar and estado != "pensando":
-            import atajo
-            atajo.anotar(aviso["sesion"], anfitriona, chat, chat_abierto)
         if estado == "limite":  # la compañera duerme hasta que se renueve el límite
             aviso["despertar"] = reinicio
         log(f"evento={nombre} estado={estado} mensaje={aviso['mensaje']!r} resumen={aviso['resumen'][:60]!r} "

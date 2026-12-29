@@ -41,6 +41,27 @@ class SinVer(unittest.TestCase):
         self.assertIsNone(atajo.siguiente())
         self.assertEqual(list(atajo.SIN_VER.iterdir()), [])
 
+    def test_la_lista_distingue_las_que_no_viste(self):
+        ahora = atajo.time.time()
+        for sesion in ("nueva", "mirando", "sigue", "permiso"):
+            atajo.anotar(sesion, 7, sesion, permiso=sesion == "permiso")
+        self.anotar("cerrada", ahora - atajo.SIN_LISTA - 1)
+        self.mirada = "mirando"  # abriste su pestaña a mano
+        lista = [{"id": i, "titulo": i, "ventana": 7, "trabajando": i in ("sigue", "permiso")}
+                 for i in ("vista", "mirando", "sigue", "nueva", "permiso")]
+        atajo.marcar(lista)
+        self.assertEqual([(s["id"], s["sin_ver"]) for s in lista],
+                         [("nueva", True), ("permiso", True), ("vista", False), ("mirando", False), ("sigue", False)])
+        self.assertEqual(set(atajo.sin_ver()), {"nueva", "sigue", "permiso"})
+        self.mirada = ""
+        atajo.marcar(lista)  # te fuiste a otra pestaña: sigue vista
+        self.assertFalse(next(s for s in lista if s["id"] == "mirando")["sin_ver"])
+
+    def test_el_recordatorio_no_la_vuelve_a_marcar(self):
+        self.assertTrue(atajo.m.sigue_esperando({"message": "Claude is waiting for your input"}))
+        self.assertTrue(atajo.m.sigue_esperando({"notification_type": "idle_prompt"}))
+        self.assertFalse(atajo.m.sigue_esperando({"message": "Claude needs your permission to use Bash"}))
+
     def test_archivo_roto_no_traba(self):
         self.anotar("a", atajo.time.time())
         (atajo.SIN_VER / "b.json").write_text("{", encoding="utf-8")
