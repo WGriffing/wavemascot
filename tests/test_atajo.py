@@ -57,6 +57,12 @@ class SinVer(unittest.TestCase):
         atajo.marcar(lista)  # te fuiste a otra pestaña: sigue vista
         self.assertFalse(next(s for s in lista if s["id"] == "mirando")["sin_ver"])
 
+    def test_la_que_se_cerro_se_olvida(self):
+        atajo.anotar("cerrada", 7, "cerrada")
+        atajo.anotar("otra", 7, "otra")
+        atajo.marcar([], {"cerrada"})
+        self.assertEqual(set(atajo.sin_ver()), {"otra"})
+
     def test_el_recordatorio_no_la_vuelve_a_marcar(self):
         self.assertTrue(atajo.m.sigue_esperando({"message": "Claude is waiting for your input"}))
         self.assertTrue(atajo.m.sigue_esperando({"notification_type": "idle_prompt"}))

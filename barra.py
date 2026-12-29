@@ -209,7 +209,7 @@ class Lector(threading.Thread):
                     s["chat_abierto"] = chat_de(s["id"])
                     s["ventana"] = ventana_de(s["id"]) or (
                         otra if s["titulo"] and not s["chat_abierto"] and s.get("agente", "claude") == "claude" else 0)
-                atajo.marcar(sesiones)
+                atajo.marcar(sesiones, self.monitor.cerradas)
                 self.foto = (time.time(), sesiones)
                 self.listo.set()
             except Exception as e:

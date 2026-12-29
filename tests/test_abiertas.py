@@ -25,10 +25,11 @@ class Abiertas(unittest.TestCase):
         self.sessions.mkdir()
         self.ahora = time.time()
 
-    def sesion(self, ident: str, hace: float, pid: int | None = None, **datos) -> None:
+    def sesion(self, ident: str, hace: float, pid: int | None = None, entrada: str = "", **datos) -> None:
         hora = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(self.ahora - hace))
         ruta = self.projects / "p" / f"{ident}.jsonl"
-        ruta.write_text(json.dumps({"type": "user", "timestamp": hora, "cwd": "/x/app", "message": {"content": "a"}})
+        ruta.write_text(json.dumps({"type": "user", "timestamp": hora, "cwd": "/x/app", "entrypoint": entrada,
+                                    "message": {"content": "a"}})
                         + "\n", encoding="utf-8")
         os.utime(ruta, (self.ahora - hace,) * 2)
         if pid:
@@ -51,6 +52,20 @@ class Abiertas(unittest.TestCase):
         self.sesion("sin-anotar", dia)
         (self.sessions / "12.json").write_text("{", encoding="utf-8")
         self.assertEqual(self.ver(), ["reciente", "abierta"])
+
+    def test_al_cerrarla_se_va(self):
+        self.sesion("abierta", 60, os.getpid(), "cli")
+        self.sesion("cerrada", 60, None, "cli")
+        self.sesion("colgada", 60, 2 ** 31 - 7, "cli")  # se cerró de golpe: quedó anotada
+        self.sesion("app", 60, None, "claude-desktop")   # de esas no se sabe: a los 30 minutos, como siempre
+        monitor = self.monitor(1800)
+        self.assertEqual(set(self.ver(monitor)), {"abierta", "app"})
+        self.assertEqual(monitor.cerradas, {"cerrada", "colgada"})
+
+    def test_claude_code_viejo_no_las_anota(self):
+        self.sessions.rmdir()
+        self.sesion("reciente", 60, None, "cli")
+        self.assertEqual(self.ver(), ["reciente"])
 
     def test_limite_elegido(self):
         dia = 86400

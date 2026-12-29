@@ -36,6 +36,7 @@ ACTIVA = 30 * 60          # una sesión sin cambios en su transcript por más de
 COLGADA = 15 * 60         # "trabajando" pero sin escribir nada en este tiempo: se cortó (se cerró la terminal)
 HERRAMIENTA_LARGA = 2 * 3600  # una herramienta sin terminar puede tardar esto sin que el turno se dé por cortado
 AGENTE_VIVO = 10 * 60    # un subagente sin escribir en este tiempo ya no cuenta como activo
+DE_TERMINAL = ("cli", "sdk-cli")  # si su Claude Code ya no corre, no hay pestaña a dónde ir
 CADA_ABIERTAS = 10.0       # cada cuánto se mira qué sesiones siguen abiertas
 TIEMPO_VIEJAS = 2.0        # por vuelta, para empezar a leer las abiertas que están quietas hace rato (pueden pesar mucho)
 CADA_WSL, CADA_WSL_QUIETA = 3.0, 10.0  # cada cuánto se miran los de WSL (con y sin sesiones): es un disco de red
@@ -190,6 +191,7 @@ class Transcript:
         self.herramienta = ""                  # la última herramienta que pidió en este turno
         self.titulo = ""
         self.cwd = ""
+        self.lanzador = ""  # desde dónde se usa: "cli" (una terminal), la app de Claude, VS Code...
         self.turnos: list[tuple[float, float]] = []  # (hora de fin, duración) de cada turno terminado
         self.detalles: list[dict] = []         # de cada turno terminado: sus pasos y el largo del pedido
         self.pasos: list[float] = []           # segundos (desde tu mensaje) de cada herramienta que pidió
@@ -262,6 +264,8 @@ class Transcript:
             self.titulo = " ".join(str(d.get("customTitle") or d.get("aiTitle")).split())
         if d.get("cwd") and not d.get("isSidechain"):
             self.cwd = d["cwd"]
+        if isinstance(d.get("entrypoint"), str):
+            self.lanzador = d["entrypoint"]
         if tipo == "user":
             if not d.get("isSidechain"):
                 self.herramienta_pendiente = False  # llegó el resultado (o algo tuyo después del pedido)
@@ -589,9 +593,10 @@ class Estimador:
                 "error_mediano": statistics.median(errores), "sin_numero": sin_numero / muestras}
 
 
-def ids_abiertas(projects: Path) -> set[str]:
+def ids_abiertas(projects: Path) -> set[str] | None:
     """Las sesiones de Claude Code con su terminal abierta, aunque estén quietas hace días. Claude Code anota cada
-    una en ~/.claude/sessions/<pid>.json, pero al apagar la compu el archivo queda: se mira que el proceso viva."""
+    una en ~/.claude/sessions/<pid>.json, pero al apagar la compu el archivo queda: se mira que el proceso viva.
+    None si no se puede saber (un Claude Code viejo, que no las anotaba)."""
     import pedidos
 
     partes = wsl.de_wsl(str(projects))
@@ -600,7 +605,7 @@ def ids_abiertas(projects: Path) -> set[str]:
     try:
         archivos = [a for a in (projects.parent / "sessions").iterdir() if a.suffix == ".json" and a.stem.isdigit()]
     except OSError:
-        return ids
+        return None
     for archivo in archivos:
         try:
             if proc:  # el campo 22 es cuándo arrancó: si no coincide, ese número ya es de otro proceso
@@ -629,7 +634,8 @@ class Monitor:
 
         self.carpetas = (lambda: [carpeta]) if carpeta else carpetas_projects
         self.ocultar = float(ACTIVA)  # las abiertas se esconden tras tantos segundos quietas (la barra lo cambia)
-        self.abiertas: dict[Path, tuple[float, set[str]]] = {}  # carpeta -> (cuándo se miró, ids_abiertas)
+        self.cerradas: set[str] = set()  # las recientes que ya se cerraron: no se listan
+        self.abiertas: dict[Path, tuple[float, set[str] | None]] = {}  # carpeta -> (cuándo se miró, ids_abiertas)
         self.vistas: dict[Path, tuple[float, list]] = {}  # carpeta de WSL -> (cuándo se miró, archivos recientes)
         self.de_agentes: dict[Path, tuple[int, int]] = {}  # lo último que se supo de los subagentes de cada una
         self.codex = otras_sesiones.SesionesCodex(codex) if codex or not carpeta else None
@@ -665,18 +671,20 @@ class Monitor:
 
     def para_mostrar(self, carpeta: Path, ahora: float) -> list[Path]:
         """Los transcripts recientes y los de las sesiones abiertas, el más nuevo primero."""
-        cuando, ids = self.abiertas.get(carpeta, (-math.inf, set()))
-        if self.ocultar <= ACTIVA:  # son las mismas que las recientes: no hace falta mirar cuáles siguen abiertas
-            ids = set()
-            self.abiertas.pop(carpeta, None)
-        elif time.monotonic() - cuando >= CADA_ABIERTAS:
+        cuando, ids = self.abiertas.get(carpeta, (-math.inf, None))
+        if time.monotonic() - cuando >= CADA_ABIERTAS:
             ids = ids_abiertas(carpeta)
             self.abiertas[carpeta] = (time.monotonic(), ids)
-        return [a for mtime, a in sorted(self.archivos_de(carpeta, ahora, ACTIVA, ids), reverse=True)
+        return [a for mtime, a in sorted(self.archivos_de(carpeta, ahora, ACTIVA, ids or ()), reverse=True)
                 if ahora - mtime < max(ACTIVA, self.ocultar)]
 
     def abierta(self, archivo: Path) -> bool:
-        return archivo.stem in self.abiertas.get(archivo.parent.parent, (0.0, set()))[1]
+        return archivo.stem in (self.abiertas.get(archivo.parent.parent, (0.0, None))[1] or ())
+
+    def cerrada(self, t: Transcript, archivo: Path) -> bool:
+        """Era de una terminal y se sabe que su Claude Code ya no corre."""
+        ids = self.abiertas.get(archivo.parent.parent, (0.0, None))[1]
+        return ids is not None and archivo.stem not in ids and t.lanzador in DE_TERMINAL
 
     @staticmethod
     def archivos_de(carpeta: Path, ahora: float, ventana: float, ademas=frozenset()) -> list[tuple[float, Path]]:
@@ -760,7 +768,7 @@ class Monitor:
     def actualizar(self, ahora: float | None = None) -> list[dict]:
         ahora = ahora or time.time()
         sesiones = []
-        vivos = set()
+        vivos, cerradas = set(), set()
         por_leer, empezo = self.por_leer(ahora), time.monotonic()
         for archivo, toca in por_leer:
             vivos.add(archivo)
@@ -775,6 +783,9 @@ class Monitor:
             self.aprender(t, proy)
             # Claude Code toca transcripts viejos al abrir la app (costo, último mensaje) con líneas sin hora:
             # lo que cuenta es la última línea con hora, no la fecha del archivo.
+            if self.cerrada(t, archivo):
+                cerradas.add(t.sesion)
+                continue
             if t.ultima is None or ahora - t.ultima > (self.ocultar if self.abierta(archivo) else ACTIVA):
                 continue
             agentes = self.agentes.get(archivo)
@@ -783,6 +794,7 @@ class Monitor:
             if toca or archivo not in self.de_agentes:
                 self.de_agentes[archivo] = agentes.actualizar(ahora)
             sesiones.append(self.fila(t, proy, ahora, "claude", *self.de_agentes[archivo]))
+        self.cerradas = cerradas
         for viejo in set(self.transcripts) - vivos:  # las que ya no están activas se olvidan
             self.transcripts.pop(viejo, None)
             self.agentes.pop(viejo, None)

@@ -2299,7 +2299,7 @@ class Ajustes(QWidget):
                   dict(zip(map(str, m.OCULTAR), (t("30 min"), t("4 h"), t("1 día"), t("1 semana"), t("Nunca")))))
         interruptor(grupo, "uso", t("Uso de 5 horas y 7 días"), t("El de Claude Code, al pie: con un clic se abre la sección Uso."))
         caja.addWidget(ayuda("Con más de 30 minutos, las sesiones de Claude Code siguen en la lista mientras su terminal "
-                             "esté abierta. Las cerradas se van a los 30 minutos. Si no entran todas, la rueda del mouse "
+                             "esté abierta. Si no entran todas, la rueda del mouse "
                              "muestra las demás."))
 
         caja.addSpacing(16)

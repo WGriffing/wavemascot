@@ -91,9 +91,9 @@ def sin_ver() -> dict[str, dict]:
     return salida
 
 
-def marcar(sesiones: list[dict]) -> None:
+def marcar(sesiones: list[dict], cerradas=frozenset()) -> None:
     """Le pone "sin_ver" a cada sesión de la isla y deja esas primero. La que se está mirando (se haya llegado
-    como se haya llegado) queda vista."""
+    como se haya llegado) queda vista. Las de `cerradas` se olvidan: ya no hay a dónde ir."""
     notas = sin_ver()
     for s in sesiones:
         nota = notas.pop(s["id"], None)
@@ -103,8 +103,8 @@ def marcar(sesiones: list[dict]) -> None:
             nota = None
         # Si volvió a trabajar sola no hay nada que mirar todavía, salvo que esté frenada en un permiso.
         s["sin_ver"] = bool(nota) and (nota["permiso"] or not s["trabajando"])
-    for sesion, nota in notas.items():  # ya no está en la lista (se cerró su terminal)
-        if time.time() - nota["cuando"] > SIN_LISTA:
+    for sesion, nota in notas.items():  # ya no está en la lista
+        if sesion in cerradas or time.time() - nota["cuando"] > SIN_LISTA:
             vista(sesion)
     sesiones.sort(key=lambda s: not s["sin_ver"])
 
