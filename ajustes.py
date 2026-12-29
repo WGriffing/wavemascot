@@ -2295,7 +2295,12 @@ class Ajustes(QWidget):
         grupo = Grupo()
         caja.addWidget(grupo)
         segmentos(grupo, "filas", t("Sesiones a la vista"), {str(n): str(n) for n in m.FILAS})
+        segmentos(grupo, "ocultar", t("Esconder las quietas hace más de"),
+                  dict(zip(map(str, m.OCULTAR), (t("30 min"), t("4 h"), t("1 día"), t("1 semana"), t("Nunca")))))
         interruptor(grupo, "uso", t("Uso de 5 horas y 7 días"), t("El de Claude Code, al pie: con un clic se abre la sección Uso."))
+        caja.addWidget(ayuda("Con más de 30 minutos, las sesiones de Claude Code siguen en la lista mientras su terminal "
+                             "esté abierta. Las cerradas se van a los 30 minutos. Si no entran todas, la rueda del mouse "
+                             "muestra las demás."))
 
         caja.addSpacing(16)
         caja.addWidget(seccion("Permisos"))
@@ -2352,7 +2357,7 @@ class Ajustes(QWidget):
         self.fila_opacidad.setEnabled(isla["desenfoque"])
 
     def cambiar_isla(self, clave: str, nuevo) -> None:
-        if clave == "filas":
+        if clave in ("filas", "ocultar"):
             nuevo = int(nuevo)
         self.config["barra"][clave] = nuevo
         self.reflejar_isla()

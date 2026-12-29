@@ -84,8 +84,10 @@ ESPERA_DESPLEGAR = 0.3  # el mouse tiene que quedarse un momento sobre la rayita
 
 
 def corto(segundos: float) -> str:
-    """1:20, 45 s, 1 h 05: lo que entra en la pastilla."""
+    """1:20, 45 s, 1 h 05, 3 d: lo que entra en la pastilla."""
     s = max(0, round(segundos))
+    if s >= 48 * 3600:
+        return f"{s // 86400} d"
     if s < 60:
         return f"{s} s"
     if s < 3600:
@@ -878,6 +880,7 @@ class Barra(VentanaAjustada, QWidget):
         if guardada != self.config_guardada:
             self.config_guardada = guardada
             antes, self.config = self.config["barra"], m.cargar_config()
+            self.lector.monitor.ocultar = self.isla["ocultar"] * 60 or math.inf
             if self.config["barra"] != antes:
                 self.aplicar_opciones()
         self.trabajando = any(s["trabajando"] for s in self.sesiones)

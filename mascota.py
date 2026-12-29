@@ -97,7 +97,8 @@ ALIAS = {
     "triste": "error", "thinking": "pensando", "subagent": "subagente", "limit": "limite",
     "límite": "limite", "reposo": "idle",
 }
-FILAS = (3, 5, 8, 12, 20)  # las sesiones que puede listar la isla (si entran en la pantalla)
+OCULTAR = (30, 240, 1440, 10080, 0)  # minutos quieta para esconder una sesión abierta; 0 = nunca
+FILAS = (3, 5, 8, 12, 20, 30)  # las sesiones que puede listar la isla (si entran en la pantalla)
 TEMAS = ("oscuro", "claro", "acento")
 MODOS = ("aviso", "compania")
 AVISOS_EN = ("mascota", "isla", "ambas")
@@ -161,6 +162,7 @@ CONFIG_DEFECTO = {
               "sesiones": True,            # cuántas sesiones hay, en la pastilla
               "uso": True,                 # el uso de 5 horas y 7 días, al pie de la isla abierta
               "filas": 5,                  # cuántas sesiones se listan como mucho (FILAS)
+              "ocultar": 30,               # esconder las sesiones abiertas tras tantos minutos quietas (OCULTAR)
               "saltar": True,              # un clic en una sesión lleva a su chat (o a su ventana)
               "desenfoque": True,          # el vidrio desenfoca lo de atrás (Windows)
               "opacidad": 68,              # cuánto tapa el vidrio, en % (40 a 95)
@@ -227,7 +229,7 @@ def cargar_config(ruta: Path = CONFIG) -> dict:
                     config[grupo][clave] = datos[grupo][clave]
     isla, isla_defecto = config["barra"], CONFIG_DEFECTO["barra"]
     for clave, validos in (("abrir", ("mouse", "clic")), ("posicion", ("centro", "izquierda", "derecha")),
-                           ("filas", FILAS)):
+                           ("filas", FILAS), ("ocultar", OCULTAR)):
         if isla[clave] not in validos:
             isla[clave] = isla_defecto[clave]
     isla["opacidad"] = max(40, min(95, isla["opacidad"]))

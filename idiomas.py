@@ -498,6 +498,18 @@ TEXTOS: dict[str, dict[str, str]] = {
     'Sesiones a la vista': {
         "en": 'Sessions shown',
         "pt": 'Sessões à vista'},
+    "Esconder las quietas hace más de": {"en": "Hide sessions idle for more than", "pt": "Ocultar as paradas há mais de"},
+    "30 min": {"en": "30 min", "pt": "30 min"},
+    "4 h": {"en": "4 h", "pt": "4 h"},
+    "1 día": {"en": "1 day", "pt": "1 dia"},
+    "1 semana": {"en": "1 week", "pt": "1 semana"},
+    "Nunca": {"en": "Never", "pt": "Nunca"},
+    "Con más de 30 minutos, las sesiones de Claude Code siguen en la lista mientras su terminal esté abierta. Las "
+    "cerradas se van a los 30 minutos. Si no entran todas, la rueda del mouse muestra las demás.": {
+        "en": "With more than 30 minutes, Claude Code sessions stay on the list while their terminal is open. Closed ones "
+              "leave after 30 minutes. If they don't all fit, scroll with the mouse wheel to see the rest.",
+        "pt": "Com mais de 30 minutos, as sessões do Claude Code continuam na lista enquanto o terminal estiver aberto. As "
+              "fechadas saem após 30 minutos. Se não couberem todas, a roda do mouse mostra as demais."},
     'Tiempo que falta': {
         "en": 'Time left',
         "pt": 'Tempo que falta'},

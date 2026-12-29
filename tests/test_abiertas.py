@@ -1,0 +1,85 @@
+"""Las sesiones abiertas se listan aunque estén quietas: python -m unittest discover tests"""
+
+from __future__ import annotations
+
+import json
+import math
+import os
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import seguimiento  # noqa: E402
+
+
+class Abiertas(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.projects, self.sessions = Path(tmp.name) / "projects", Path(tmp.name) / "sessions"
+        (self.projects / "p").mkdir(parents=True)
+        self.sessions.mkdir()
+        self.ahora = time.time()
+
+    def sesion(self, ident: str, hace: float, pid: int | None = None, **datos) -> None:
+        hora = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(self.ahora - hace))
+        ruta = self.projects / "p" / f"{ident}.jsonl"
+        ruta.write_text(json.dumps({"type": "user", "timestamp": hora, "cwd": "/x/app", "message": {"content": "a"}})
+                        + "\n", encoding="utf-8")
+        os.utime(ruta, (self.ahora - hace,) * 2)
+        if pid:
+            (self.sessions / f"{pid}.json").write_text(json.dumps({"pid": pid, "sessionId": ident, **datos}),
+                                                       encoding="utf-8")
+
+    def monitor(self, ocultar: float = math.inf) -> seguimiento.Monitor:
+        monitor = seguimiento.Monitor(carpeta=self.projects)
+        monitor.ocultar = ocultar
+        return monitor
+
+    def ver(self, monitor=None) -> list[str]:
+        return [s["id"] for s in (monitor or self.monitor()).actualizar(self.ahora)]
+
+    def test_quieta_pero_abierta_se_lista(self):
+        dia = 86400
+        self.sesion("reciente", 60)
+        self.sesion("abierta", 14 * dia, os.getpid(), kind="interactive")
+        self.sesion("cerrada", 2 * dia, 2 ** 31 - 7, kind="interactive")  # quedó el archivo, no el proceso
+        self.sesion("sin-anotar", dia)
+        (self.sessions / "12.json").write_text("{", encoding="utf-8")
+        self.assertEqual(self.ver(), ["reciente", "abierta"])
+
+    def test_limite_elegido(self):
+        dia = 86400
+        self.sesion("abierta", 2 * dia, os.getpid())
+        monitor = self.monitor(7 * dia)
+        self.assertEqual(self.ver(monitor), ["abierta"])
+        monitor.ocultar = dia                     # se cambia en los ajustes con la isla andando
+        self.assertEqual(self.ver(monitor), [])
+        monitor.ocultar = 7 * dia
+        self.assertEqual(self.ver(monitor), ["abierta"])
+        self.assertEqual(self.ver(seguimiento.Monitor(carpeta=self.projects)), [])  # de fábrica, 30 minutos
+
+    def test_las_de_fondo_no(self):
+        self.sesion("fondo", 7200, os.getpid(), kind="bg")
+        self.assertEqual(self.ver(), [])
+
+    @unittest.skipUnless(sys.platform == "linux", "/proc")
+    def test_numero_de_proceso_reusado(self):
+        self.sesion("vieja", 7200, os.getpid(), procStart="1")
+        self.assertEqual(self.ver(), [])
+
+    def test_las_pesadas_no_demoran_a_las_recientes(self):
+        self.sesion("reciente", 60)
+        self.sesion("abierta", 7200, os.getpid())
+        monitor = self.monitor()
+        with mock.patch.object(seguimiento, "TIEMPO_VIEJAS", -1.0):
+            self.assertEqual(self.ver(monitor), ["reciente"])
+        self.assertEqual(self.ver(monitor), ["reciente", "abierta"])
+
+
+if __name__ == "__main__":
+    unittest.main()
