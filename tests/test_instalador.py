@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import ast
 import json
 import os
 import plistlib
+import re
 import shlex
 import subprocess
 import sys
@@ -251,6 +253,25 @@ class Instalador(unittest.TestCase):
         texto = instalador.linea_de_comando([r"C:\Program Files\Python\pythonw.exe", r"C:\x\mascota.py"],
                                             "--estado", "listo")
         self.assertEqual(texto, '"C:/Program Files/Python/pythonw.exe" "C:/x/mascota.py" --estado listo')
+
+    def test_se_copian_todos_los_modulos(self):
+        """Los instaladores desde el código copian una lista a mano: no puede faltar nada de lo que se importa."""
+        raiz = Path(instalador.__file__).resolve().parent
+        propios = {p.name for p in raiz.glob("*.py")}
+        faltan, vistos = ["mascota.py", "ajustes.py", "bandeja.py", "instalador.py", "celular.py"], set()
+        while faltan:
+            nombre = faltan.pop()
+            if nombre in vistos:
+                continue
+            vistos.add(nombre)
+            for nodo in ast.walk(ast.parse((raiz / nombre).read_text(encoding="utf-8"))):
+                modulos = ([a.name for a in nodo.names] if isinstance(nodo, ast.Import)
+                           else [nodo.module or ""] if isinstance(nodo, ast.ImportFrom) else [])
+                faltan += [f"{x}.py" for x in modulos if f"{x}.py" in propios]
+        self.assertEqual(vistos - set(instalador.ARCHIVOS_FUENTE), set())
+        for guion in ("install.ps1", "install.sh"):
+            texto = (raiz / guion).read_text(encoding="utf-8-sig")
+            self.assertEqual({n for n in vistos if not re.search(rf"(?<!\w){re.escape(n)}", texto)}, set(), guion)
 
     def test_no_borra_carpetas_que_no_creo(self):
         repo = Path(self.tmp.name) / "repo"
