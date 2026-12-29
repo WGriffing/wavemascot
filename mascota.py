@@ -733,6 +733,8 @@ def proyecto(evento: dict) -> str:
 
 
 def ultimo_titulo(datos: bytes) -> str:
+    """El nombre que le pusiste al chat; si no tiene, el último automático (que se puede escribir después)."""
+    automatico, sin_nombre = "", False
     for linea in reversed(datos.splitlines()):
         if b'"customTitle"' not in linea and b'"aiTitle"' not in linea and b'"summary"' not in linea:
             continue
@@ -740,10 +742,17 @@ def ultimo_titulo(datos: bytes) -> str:
             d = json.loads(linea)
         except ValueError:  # p. ej. la primera línea, cortada al leer solo el final
             continue
-        valor = d.get("customTitle") or d.get("aiTitle") or (d.get("summary") if d.get("type") == "summary" else "")
+        if not isinstance(d, dict):
+            continue
+        nombre = d.get("customTitle")
+        if isinstance(nombre, str) and not sin_nombre:
+            if nombre.strip():
+                return " ".join(nombre.split())
+            sin_nombre = True  # se lo sacaste: los nombres anteriores ya no cuentan
+        valor = d.get("aiTitle") or (d.get("summary") if d.get("type") == "summary" else "")
         if isinstance(valor, str) and valor.strip():
-            return " ".join(valor.split())
-    return ""
+            automatico = automatico or " ".join(valor.split())
+    return automatico
 
 
 def titulo_del_chat(evento: dict) -> str:
@@ -2492,7 +2501,7 @@ def main() -> int:
         log(f"evento={nombre} estado={estado} mensaje={aviso['mensaje']!r} resumen={aviso['resumen'][:60]!r} "
             f"meta={aviso['meta']!r} aspecto={'-'.join(v for v in aviso['aspecto'].values() if isinstance(v, str))} "
             f"modo={aviso['modo']} tema={aviso['tema']} sonido={sonido or 'no'}"
-            + (f" (silencioso: {motivo})" if silencioso else ""))
+            + (f" (silencioso: {motivo})" if silencioso else "") + terminal.al_frente())
         if nombre == "PermissionRequest":  # (con --forzar la mascota apagada tampoco sale)
             responder_permiso(aviso if config["mascota"] else None, config["espera_permiso"], isla)
         elif silencioso:

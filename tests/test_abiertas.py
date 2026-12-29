@@ -96,5 +96,24 @@ class Abiertas(unittest.TestCase):
         self.assertEqual(self.ver(monitor), ["reciente", "abierta"])
 
 
+class Titulo(unittest.TestCase):
+    def ver(self, *lineas: dict) -> set[str]:
+        """El título según la isla y según el hook: tienen que coincidir (y ser el de la pestaña)."""
+        import mascota
+        datos = b"".join(json.dumps(x).encode() + b"\n" for x in lineas)
+        t = seguimiento.Transcript(Path("x.jsonl"))
+        for linea in datos.splitlines():
+            t.procesar(linea)
+        return {t.titulo, mascota.ultimo_titulo(datos)}
+
+    def test_el_nombre_que_le_pusiste_gana(self):
+        auto, mio = {"type": "ai-title", "aiTitle": "Uno automático"}, {"type": "custom-title", "customTitle": "mi-nombre"}
+        self.assertEqual(self.ver(auto), {"Uno automático"})
+        self.assertEqual(self.ver(auto, mio), {"mi-nombre"})
+        self.assertEqual(self.ver(mio, auto), {"mi-nombre"})
+        self.assertEqual(self.ver(mio, {"customTitle": "otro"}, auto), {"otro"})
+        self.assertEqual(self.ver(mio, {"customTitle": ""}, auto), {"Uno automático"})
+
+
 if __name__ == "__main__":
     unittest.main()

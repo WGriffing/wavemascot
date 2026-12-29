@@ -63,6 +63,12 @@ def mirando(hwnd: int, titulo: str) -> bool:
     return ventanas.tiene_el_foco(hwnd)
 
 
+def al_frente() -> str:
+    """Para el registro: qué pestaña estaba adelante cuando salió un aviso (así se ve si tendría que haberse callado)."""
+    activa = ventanas.ventana_activa()
+    return f" pestaña al frente={_texto(activa)!r}" if es_terminal(activa) else ""
+
+
 class _VARIANT(ctypes.Structure):
     _fields_ = [("tipo", ctypes.c_ushort), ("reservado", ctypes.c_ushort * 3), ("valor", ctypes.c_longlong),
                 ("resto", ctypes.c_void_p)]

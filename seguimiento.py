@@ -190,6 +190,7 @@ class Transcript:
         self.tokens_desde_prompt = 0
         self.herramienta = ""                  # la última herramienta que pidió en este turno
         self.titulo = ""
+        self.nombre = ""                       # el que le pusiste vos: le gana al automático, aunque sea más viejo
         self.cwd = ""
         self.lanzador = ""  # desde dónde se usa: "cli" (una terminal), la app de Claude, VS Code...
         self.turnos: list[tuple[float, float]] = []  # (hora de fin, duración) de cada turno terminado
@@ -260,8 +261,10 @@ class Transcript:
         tipo = d.get("type")
         if tipo in ("user", "assistant") and momento is not None and not d.get("isSidechain"):
             self.actividad = max(self.actividad or momento, momento)
-        if d.get("customTitle") or d.get("aiTitle"):
-            self.titulo = " ".join(str(d.get("customTitle") or d.get("aiTitle")).split())
+        if "customTitle" in d:
+            self.nombre = " ".join(str(d["customTitle"] or "").split())
+        if self.nombre or d.get("aiTitle"):
+            self.titulo = self.nombre or " ".join(str(d["aiTitle"]).split())
         if d.get("cwd") and not d.get("isSidechain"):
             self.cwd = d["cwd"]
         if isinstance(d.get("entrypoint"), str):
