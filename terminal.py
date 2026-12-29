@@ -168,11 +168,9 @@ def ir(hwnd: int, titulo: str = "", enlace: str = "") -> bool:
     de atrás lo hace en otro hilo (no traba la isla) y devuelve True: está en camino.
     enlace: el chat en la app de Claude o en VS Code, que lo abren solos (ventanas.ir_al_chat)."""
     global _pendiente
-    if enlace:
-        return ventanas.ir_al_chat(hwnd, enlace)
-    visibles = abiertas() if limpio(titulo) else {}
+    visibles = abiertas() if limpio(titulo) and not enlace else {}
     if not visibles or (hwnd and not es_terminal(hwnd)):  # otra terminal, un editor, macOS...
-        return ventanas.enfocar(hwnd)
+        return ventanas.ir_al_chat(hwnd, enlace)
     a_la_vista = [v for v, texto in visibles.items() if mismo(texto, titulo)]
     if a_la_vista:
         return ventanas.enfocar(hwnd if hwnd in a_la_vista else a_la_vista[0])

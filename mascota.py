@@ -97,6 +97,7 @@ ALIAS = {
     "triste": "error", "thinking": "pensando", "subagent": "subagente", "limit": "limite",
     "límite": "limite", "reposo": "idle",
 }
+FILAS = (3, 5, 8, 12, 20)  # las sesiones que puede listar la isla (si entran en la pantalla)
 TEMAS = ("oscuro", "claro", "acento")
 MODOS = ("aviso", "compania")
 AVISOS_EN = ("mascota", "isla", "ambas")
@@ -137,6 +138,7 @@ CONFIG_DEFECTO = {
     "sonidos": {"listo": "brillo", "permiso": "llamado", "pensando": "ninguno", "subagente": "toque",
                 "limite": "pausa", "error": "descenso", "renovado": "amanecer"},
     "tema": "oscuro",
+    "atajo": "Ctrl+Alt+J",        # va a la sesión que avisó último (atajo.py); "" = sin atajo
     "idioma": idiomas.POR_DEFECTO,  # en, es o pt: la banderita de los ajustes
     # Buscar versiones nuevas (actualizacion.py); "ignorada": la versión a la que le dijiste "Ahora no".
     "actualizaciones": {"buscar": True, "ignorada": ""},
@@ -158,7 +160,7 @@ CONFIG_DEFECTO = {
               "tiempo": True,              # el tiempo que falta, en la pastilla
               "sesiones": True,            # cuántas sesiones hay, en la pastilla
               "uso": True,                 # el uso de 5 horas y 7 días, al pie de la isla abierta
-              "filas": 5,                  # cuántas sesiones se listan como mucho (3, 5 u 8)
+              "filas": 5,                  # cuántas sesiones se listan como mucho (FILAS)
               "saltar": True,              # un clic en una sesión lleva a su chat (o a su ventana)
               "desenfoque": True,          # el vidrio desenfoca lo de atrás (Windows)
               "opacidad": 68,              # cuánto tapa el vidrio, en % (40 a 95)
@@ -225,7 +227,7 @@ def cargar_config(ruta: Path = CONFIG) -> dict:
                     config[grupo][clave] = datos[grupo][clave]
     isla, isla_defecto = config["barra"], CONFIG_DEFECTO["barra"]
     for clave, validos in (("abrir", ("mouse", "clic")), ("posicion", ("centro", "izquierda", "derecha")),
-                           ("filas", (3, 5, 8))):
+                           ("filas", FILAS)):
         if isla[clave] not in validos:
             isla[clave] = isla_defecto[clave]
     isla["opacidad"] = max(40, min(95, isla["opacidad"]))
@@ -271,6 +273,8 @@ def cargar_config(ruta: Path = CONFIG) -> dict:
             config["avisos_en"] = "ambas"  # se la veía igual (la compañera, o su cartel para los permisos)
         else:
             config["mascota"] = False
+    if isinstance(datos.get("atajo"), str):
+        config["atajo"] = datos["atajo"].strip()
     if datos.get("tema") in TEMAS:
         config["tema"] = datos["tema"]
     if datos.get("idioma") in idiomas.IDIOMAS:
@@ -1492,6 +1496,7 @@ def ejecutar_ui(args: argparse.Namespace) -> int:
                 self.ventana_terminal = 0
             self.chat_abierto = d.get("chat_abierto") or ""
             self.chat = str(d.get("chat") or "")
+            self.sesion_aviso = str(d.get("sesion") or "")
             self.dpr = self.pantalla().devicePixelRatio()  # cada monitor puede tener otra escala
             self.conectar_permiso()
             self.mensaje = str(d.get("mensaje") or "")[:120]
@@ -2005,6 +2010,8 @@ def ejecutar_ui(args: argparse.Namespace) -> int:
                     self.salir(rapido=True)
                 return
             if clave == "enfocar":
+                import atajo
+                atajo.vista(self.sesion_aviso)
                 ok = terminal.ir(self.ventana_terminal, self.chat, self.chat_abierto)
                 log(f"botón 'Ir a la terminal': {'enfocada' if ok else 'no se pudo enfocar'} ({self.ventana_terminal})")
                 self.restante = 0
@@ -2383,6 +2390,8 @@ def main() -> int:
                 log(f"límite de uso: se renueva {datetime.fromtimestamp(reinicio):%d/%m %H:%M}")
         if nombre == "UserPromptSubmit":
             registrar_inicio(evento, anfitriona, chat_abierto)
+            import atajo
+            atajo.vista(evento.get("session_id") or "")  # le escribiste: ya la viste
         else:
             anotar_chat(evento, chat_abierto)
         agentes.marcar_visto(agente)
@@ -2438,6 +2447,8 @@ def main() -> int:
         if motivo and not silencioso:
             log(f"evento={nombre} estado={estado}: no se avisa porque {motivo}")
             if isla:  # el cartel no se muestra, pero la isla sí espera
+                import atajo
+                atajo.anotar(isla["sesion"], anfitriona, isla["chat"], chat_abierto)
                 responder_permiso(None, config["espera_permiso"], isla)
             return 0
 
@@ -2461,6 +2472,9 @@ def main() -> int:
             "sesion": evento.get("session_id") or "",
             **apariencia(config),
         }
+        if evento and not silencioso and not args.forzar and estado != "pensando":
+            import atajo
+            atajo.anotar(aviso["sesion"], anfitriona, chat, chat_abierto)
         if estado == "limite":  # la compañera duerme hasta que se renueve el límite
             aviso["despertar"] = reinicio
         log(f"evento={nombre} estado={estado} mensaje={aviso['mensaje']!r} resumen={aviso['resumen'][:60]!r} "

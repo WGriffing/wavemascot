@@ -258,7 +258,7 @@ class Instalador(unittest.TestCase):
         """Los instaladores desde el código copian una lista a mano: no puede faltar nada de lo que se importa."""
         raiz = Path(instalador.__file__).resolve().parent
         propios = {p.name for p in raiz.glob("*.py")}
-        faltan, vistos = ["mascota.py", "ajustes.py", "bandeja.py", "instalador.py", "celular.py"], set()
+        faltan, vistos = ["mascota.py", "ajustes.py", "bandeja.py", "instalador.py"], set()
         while faltan:
             nombre = faltan.pop()
             if nombre in vistos:
@@ -271,7 +271,8 @@ class Instalador(unittest.TestCase):
         self.assertEqual(vistos - set(instalador.ARCHIVOS_FUENTE), set())
         for guion in ("install.ps1", "install.sh"):
             texto = (raiz / guion).read_text(encoding="utf-8-sig")
-            self.assertEqual({n for n in vistos if not re.search(rf"(?<!\w){re.escape(n)}", texto)}, set(), guion)
+            de_otro = {"ventanas_linux.py"} if guion == "install.ps1" else set()  # en Windows no se importa
+            self.assertEqual({n for n in vistos - de_otro if not re.search(rf"(?<!\w){re.escape(n)}", texto)}, set(), guion)
 
     def test_no_borra_carpetas_que_no_creo(self):
         repo = Path(self.tmp.name) / "repo"

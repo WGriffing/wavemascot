@@ -150,6 +150,17 @@ class OpcionesDeLaIsla(unittest.TestCase):
             self.assertLessEqual(barra.ARRIBA + altos[filas] + 10, b.height())  # entra en la ventana, con la sombra
         self.assertLess(altos[3], altos[5])
         self.assertLess(altos[5], altos[8])
+        from PyQt6.QtCore import QRect
+        isla["filas"] = 20
+        for alto_pantalla, filas in ((1400, 20), (1032, 14), (672, 8), (300, 3)):  # las que entren
+            b.dar_alto(QRect(0, 0, 1900, alto_pantalla))
+            self.assertEqual(b.max_filas(), filas)
+            self.assertLessEqual(barra.ARRIBA + b.alto_abierta() + 10, b.height())
+        self.assertEqual([b.primera(), len(b.sesiones)], [0, 9])
+        b.corrida = 99                                  # la rueda nunca pasa del final
+        self.assertEqual(b.primera(), 9 - 3)
+        isla["filas"] = 8
+        b.dar_alto(QRect(0, 0, 1900, 1032))
         isla["uso"] = False
         self.assertEqual(b.alto_abierta(), altos[8] - barra.USO)
 

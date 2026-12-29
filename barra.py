@@ -32,6 +32,7 @@ import os
 import animacion
 import estadisticas
 import mascota as m
+import atajo
 import ojos
 import pedidos
 import seguimiento
@@ -57,7 +58,8 @@ CABECERA = 58
 FILA = 58
 PIE = 12
 USO = 38              # el renglón de uso (5 horas y 7 días) al pie de la barra abierta
-MAX_FILAS = 8         # las que entran en la ventana; cuántas se listan lo dice la config (3, 5 u 8)
+MAX_FILAS = m.FILAS[-1]  # cuántas se listan lo dice la config, hasta las que entren en la pantalla; el resto, con la rueda
+FILAS_VENTANA = 8     # la ventana tiene lugar al menos para estas
 MARGEN = 18           # lugar alrededor para la sombra y los bordes que se abomban
 K = 0.5523            # curva de Bézier que imita un cuarto de círculo
 HISTORIAL = m.CONFIG_DIR / "duraciones.json"
@@ -124,6 +126,10 @@ def chat_de(sesion: str) -> str:
 def horizontal(borde: str) -> bool:
     """Pegada arriba o abajo (se corre a lo ancho); si no, a un costado (se corre a lo alto)."""
     return borde in ("arriba", "abajo")
+
+
+def alto_ventana(filas: int) -> int:
+    return ARRIBA + CABECERA + filas * FILA + PIE + USO + 14 + MARGEN + 30
 
 
 def lugar_ventana(borde: str, k: float, area: QRect, ancho: int, alto: int) -> QPoint:
@@ -273,7 +279,10 @@ class Barra(VentanaAjustada, QWidget):
         self.setWindowTitle("WaveMascot")
         self.setMouseTracking(True)
         # (30 px de más abajo: el rebote y la sombra de la isla más alta no se cortan)
-        self.resize(ANCHO_ABIERTA + 2 * MARGEN, ARRIBA + CABECERA + MAX_FILAS * FILA + PIE + USO + 14 + MARGEN + 30)
+        self.resize(ANCHO_ABIERTA + 2 * MARGEN, alto_ventana(FILAS_VENTANA))
+        self.entran = FILAS_VENTANA            # cuántas filas entran en la pantalla donde está (ver dar_alto)
+        self.corrida = 0                       # la primera sesión que se lista (la rueda del mouse)
+        self.rueda = 0
         ventanas.sin_gestor(self)
 
         self.lector = Lector(monitor or seguimiento.Monitor(HISTORIAL))
@@ -480,6 +489,7 @@ class Barra(VentanaAjustada, QWidget):
         if not pantalla:
             return
         area = ventanas.area_libre(pantalla)  # si la barra de tareas está arriba, queda debajo de ella
+        self.dar_alto(area)
         borde, k = self.lugar(pantalla)
         if (borde, k) != (self.borde, self.k):
             self.borde, self.k = borde, k
@@ -565,6 +575,7 @@ class Barra(VentanaAjustada, QWidget):
             return
         area = ventanas.area_libre(pantalla)
         borde, k = elegir_lugar(area, cuerpo)
+        self.dar_alto(area)
         self.guardar_lugar(pantalla.name(), borde, k)
         # Todo se calcula antes de mover la ventana, que se mueve una sola vez: ya en su lugar nuevo, con el
         # desfase que la deja justo donde se veía (y que se desliza hasta cero).
@@ -738,6 +749,7 @@ class Barra(VentanaAjustada, QWidget):
             m.log(f"[barra] no se pudo contestar el permiso: {e}")
             return
         m.log(f"[barra] permiso {decision}: {pedido['etiqueta']}")
+        atajo.vista(pedido.get("sesion") or "")  # ya se contestó: el atajo no tiene que llevar ahí
         self.respondidos.add(pedido["clave"])
         self.tomados.pop(pedido["clave"], None)
         self.pedido = None
@@ -1190,7 +1202,29 @@ class Barra(VentanaAjustada, QWidget):
                 + (14 if len(self.sesiones) > self.max_filas() else 0))
 
     def max_filas(self) -> int:
-        return min(MAX_FILAS, self.isla["filas"])
+        return min(self.entran, self.isla["filas"])
+
+    def primera(self) -> int:
+        return max(0, min(self.corrida, len(self.sesiones) - self.max_filas()))
+
+    def dar_alto(self, area: QRect) -> None:
+        """La ventana, del alto justo para las filas elegidas; en una pantalla baja, las que entren."""
+        self.entran = max(m.FILAS[0], min(MAX_FILAS, (area.height() - alto_ventana(0)) // FILA))
+        alto = alto_ventana(max(min(self.entran, FILAS_VENTANA), self.max_filas()))
+        if alto != self.height():
+            self.setGeometry(QRect(self.x(), self.y(), self.width(), alto))
+            self.zona = self.rect()
+            self.zonas_pedido = {}
+
+    def wheelEvent(self, evento) -> None:
+        if not self.abierta or len(self.sesiones) <= self.max_filas():
+            return
+        self.rueda += evento.angleDelta().y()
+        pasos = int(self.rueda / 120)  # (un touchpad manda de a poquito)
+        self.rueda -= pasos * 120
+        if pasos:
+            self.corrida = max(0, min(self.primera() - pasos, len(self.sesiones) - self.max_filas()))
+            self.repintar()
 
     def rect_cuerpo(self) -> QRectF:
         w, h = self.r_ancho.x, self.r_alto.x
@@ -1274,6 +1308,7 @@ class Barra(VentanaAjustada, QWidget):
         if abrir == self.abierta:
             return
         self.abierta = abrir
+        self.corrida = self.rueda = 0
         self.r_contenido.ir_a(1.0 if abrir else 0.0)
         self.medir()
 
@@ -1386,6 +1421,7 @@ class Barra(VentanaAjustada, QWidget):
                 self.medir()
                 self.repintar()
             elif ventanas.se_puede_ir(self.pedido):  # la etiqueta lleva a esa sesión
+                atajo.vista(self.pedido.get("sesion") or "")
                 terminal.ir(int(self.pedido.get("ventana") or 0), str(self.pedido.get("chat") or ""),
                             self.pedido.get("chat_abierto") or "")
             return
@@ -1398,6 +1434,7 @@ class Barra(VentanaAjustada, QWidget):
                 import wrapped
                 wrapped.abrir()
             elif ventanas.se_puede_ir(self.aviso):
+                atajo.vista(self.aviso["sesion"])
                 terminal.ir(self.aviso["ventana"], self.aviso.get("chat") or "", self.aviso["chat_abierto"])
             self.aviso = None  # (ya: con el mouse encima, revisar_avisos lo dejaría un rato más)
             self.desplegada_hasta = max(self.desplegada_hasta, time.monotonic() + SEG_SOLTAR)
@@ -1419,6 +1456,7 @@ class Barra(VentanaAjustada, QWidget):
             if s and que == "quitar" and not s["trabajando"] and not s["agentes"]:
                 self.quitar(s, punto)
             elif s and que == "sesion" and self.se_puede_saltar(s):  # salta a donde corre
+                atajo.vista(s["id"])
                 if terminal.ir(s["ventana"], s.get("titulo") or "", s.get("chat_abierto") or ""):
                     self.abrir(False)
 
@@ -1878,7 +1916,8 @@ class Barra(VentanaAjustada, QWidget):
                        t("Quitaste las sesiones en espera: vuelven solas si se mueven") if self.crudas
                        else t("No hay sesiones en la última media hora"))
             return
-        for i, s in enumerate(self.sesiones[:self.max_filas()]):
+        primera = self.primera()
+        for i, s in enumerate(self.sesiones[primera:primera + self.max_filas()]):
             fila = QRectF(izq, y, der - izq, FILA)
             self.filas.append((fila, s))
             if self.se_puede_saltar(s) and fila.contains(self.cursor):

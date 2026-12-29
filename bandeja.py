@@ -24,6 +24,7 @@ from pathlib import Path
 
 DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(DIR))
+import atajo  # noqa: E402
 import idiomas  # noqa: E402
 import mascota as m  # noqa: E402
 import pedidos  # noqa: E402
@@ -109,6 +110,7 @@ def png(imagen) -> bytes:
 
 
 class Bandeja(QSystemTrayIcon):
+    atajo_apretado = pyqtSignal()       # desde el hilo de atajo.py
     version_nueva = pyqtSignal(object)  # lo que encontró la búsqueda de actualizaciones (o None)
     semana_lista = pyqtSignal(object, object)
 
@@ -169,6 +171,9 @@ class Bandeja(QSystemTrayIcon):
         # Si se había agotado el límite de uso, avisa cuando se renueva (mira la hora: aguanta la suspensión).
         self.timer_renovacion = QTimer(self, interval=20_000, timeout=self.revisar_renovacion)
         self.timer_renovacion.start()
+        self.atajo_apretado.connect(atajo.ir_a_la_siguiente)
+        self.atajo = atajo.Atajo(self.atajo_apretado.emit)
+        QApplication.instance().aboutToQuit.connect(self.atajo.soltar)
         self.color = None
         self.nueva = None
         self.barra = isla
@@ -303,6 +308,7 @@ class Bandeja(QSystemTrayIcon):
         self.separador_actualizar.setVisible(hay_nueva)
         if hay_nueva:
             self.accion_actualizar.setText(t("⬆ Actualizar a la versión {version}…", version=self.nueva["version"]))
+        self.atajo.usar(config["atajo"])
         silenciada = m.silenciada(config)
         if config["aspecto"]["color"] != self.color:
             self.color = config["aspecto"]["color"]

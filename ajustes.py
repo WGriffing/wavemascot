@@ -2294,7 +2294,7 @@ class Ajustes(QWidget):
         caja.addWidget(seccion("Al estirarla"))
         grupo = Grupo()
         caja.addWidget(grupo)
-        segmentos(grupo, "filas", t("Sesiones a la vista"), {"3": "3", "5": "5", "8": "8"})
+        segmentos(grupo, "filas", t("Sesiones a la vista"), {str(n): str(n) for n in m.FILAS})
         interruptor(grupo, "uso", t("Uso de 5 horas y 7 días"), t("El de Claude Code, al pie: con un clic se abre la sección Uso."))
 
         caja.addSpacing(16)
