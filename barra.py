@@ -35,6 +35,7 @@ import mascota as m
 import ojos
 import pedidos
 import seguimiento
+import terminal  # noqa: E402
 import ventanas
 from ventana_ajustada import VentanaAjustada
 from idiomas import t
@@ -195,8 +196,11 @@ class Lector(threading.Thread):
         while not self.parar.is_set():
             try:
                 sesiones = self.monitor.actualizar()
+                otra = terminal.alguna()  # sin ventana anotada también se puede ir: se la busca por el título
                 for s in sesiones:
-                    s["ventana"], s["chat_abierto"] = ventana_de(s["id"]), chat_de(s["id"])
+                    s["chat_abierto"] = chat_de(s["id"])
+                    s["ventana"] = ventana_de(s["id"]) or (
+                        otra if s["titulo"] and not s["chat_abierto"] and s.get("agente", "claude") == "claude" else 0)
                 self.foto = (time.time(), sesiones)
                 self.listo.set()
             except Exception as e:
@@ -787,7 +791,7 @@ class Barra(VentanaAjustada, QWidget):
     def encolar_aviso(self, crudo: dict) -> None:
         # Solo lo que se usa, con el tipo que corresponde (un archivo raro no traba la isla).
         d = {clave: crudo.get(clave) if isinstance(crudo.get(clave), str) else ""
-             for clave in ("estado", "mensaje", "titulo", "detalle", "sesion", "sonido", "chat_abierto", "abrir")}
+             for clave in ("estado", "mensaje", "titulo", "detalle", "sesion", "sonido", "chat", "chat_abierto", "abrir")}
         try:
             d["ventana"], d["segundos"] = int(crudo.get("ventana") or 0), float(crudo.get("segundos") or 5)
         except (TypeError, ValueError):
@@ -1382,7 +1386,8 @@ class Barra(VentanaAjustada, QWidget):
                 self.medir()
                 self.repintar()
             elif ventanas.se_puede_ir(self.pedido):  # la etiqueta lleva a esa sesión
-                ventanas.ir_al_chat(int(self.pedido.get("ventana") or 0), self.pedido.get("chat_abierto") or "")
+                terminal.ir(int(self.pedido.get("ventana") or 0), str(self.pedido.get("chat") or ""),
+                            self.pedido.get("chat_abierto") or "")
             return
         if self.pedido or self.hecho:
             return  # llegó un permiso con el botón apretado: ya no está lo que se quiso tocar
@@ -1393,7 +1398,7 @@ class Barra(VentanaAjustada, QWidget):
                 import wrapped
                 wrapped.abrir()
             elif ventanas.se_puede_ir(self.aviso):
-                ventanas.ir_al_chat(self.aviso["ventana"], self.aviso["chat_abierto"])
+                terminal.ir(self.aviso["ventana"], self.aviso.get("chat") or "", self.aviso["chat_abierto"])
             self.aviso = None  # (ya: con el mouse encima, revisar_avisos lo dejaría un rato más)
             self.desplegada_hasta = max(self.desplegada_hasta, time.monotonic() + SEG_SOLTAR)
             self.revisar_avisos()
@@ -1414,7 +1419,7 @@ class Barra(VentanaAjustada, QWidget):
             if s and que == "quitar" and not s["trabajando"] and not s["agentes"]:
                 self.quitar(s, punto)
             elif s and que == "sesion" and self.se_puede_saltar(s):  # salta a donde corre
-                if ventanas.ir_al_chat(s["ventana"], s.get("chat_abierto") or ""):
+                if terminal.ir(s["ventana"], s.get("titulo") or "", s.get("chat_abierto") or ""):
                     self.abrir(False)
 
     def se_puede_saltar(self, s: dict) -> bool:

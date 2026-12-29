@@ -37,6 +37,7 @@ from pathlib import Path
 import agentes
 import idiomas
 import sprites
+import terminal
 import ventanas
 import wsl
 from idiomas import t
@@ -689,7 +690,8 @@ def motivo_para_no_avisar(config: dict, evento: dict, estado: str, duracion: flo
         return f"no molestar ({nm['desde']}-{nm['hasta']})"
     if nm["pantalla_completa"] and ventanas.pantalla_completa():
         return "hay algo en pantalla completa"
-    if config["omitir_si_enfocada"] and anfitriona and ventanas.tiene_el_foco(anfitriona):
+    if config["omitir_si_enfocada"] and anfitriona and terminal.mirando(
+            anfitriona, titulo_del_chat(evento) or evento.get("session_title") or ""):
         return "la terminal de Claude ya tiene el foco"
     if estado == "listo" and duracion is not None and duracion < config["umbral_segundos"]:
         return f"la tarea duró {duracion:.0f} s (umbral {config['umbral_segundos']} s)"
@@ -1489,6 +1491,7 @@ def ejecutar_ui(args: argparse.Namespace) -> int:
             except (TypeError, ValueError):
                 self.ventana_terminal = 0
             self.chat_abierto = d.get("chat_abierto") or ""
+            self.chat = str(d.get("chat") or "")
             self.dpr = self.pantalla().devicePixelRatio()  # cada monitor puede tener otra escala
             self.conectar_permiso()
             self.mensaje = str(d.get("mensaje") or "")[:120]
@@ -2002,7 +2005,7 @@ def ejecutar_ui(args: argparse.Namespace) -> int:
                     self.salir(rapido=True)
                 return
             if clave == "enfocar":
-                ok = ventanas.ir_al_chat(self.ventana_terminal, self.chat_abierto)
+                ok = terminal.ir(self.ventana_terminal, self.chat, self.chat_abierto)
                 log(f"botón 'Ir a la terminal': {'enfocada' if ok else 'no se pudo enfocar'} ({self.ventana_terminal})")
                 self.restante = 0
                 if not self.compania:
@@ -2337,7 +2340,9 @@ def ejecutar_ui(args: argparse.Namespace) -> int:
             servidor = None
     ventana = Mascota(servidor, candado)
     ventana.aplicar(datos)
-    return app.exec()
+    codigo = app.exec()
+    terminal.esperar()
+    return codigo
 
 
 def main() -> int:
@@ -2451,6 +2456,7 @@ def main() -> int:
             "esquina": args.esquina or config["esquina"],
             "sonido": sonido,
             "ventana": anfitriona,
+            "chat": chat,
             "chat_abierto": chat_abierto,
             "sesion": evento.get("session_id") or "",
             **apariencia(config),
@@ -2477,7 +2483,8 @@ def main() -> int:
                         "titulo": chat or proy or "Claude Code",
                         "detalle": args.detalle if args.detalle is not None else " · ".join(
                             d for d in (datos[0], datos[1] if chat else "") if d),
-                        "ventana": anfitriona, "chat_abierto": chat_abierto, "segundos": aviso["duracion"],
+                        "ventana": anfitriona, "chat": chat, "chat_abierto": chat_abierto,
+                        "segundos": aviso["duracion"],
                         "sonido": "" if a_mascota else sonido})  # con las dos suena una vez, en la mascota
                     log(f"evento={nombre}: aviso a la Dynamic Island")
                 except OSError as e:
