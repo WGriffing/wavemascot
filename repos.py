@@ -1,6 +1,7 @@
 """Proyectos: las ramas, las carpetas (worktrees) y qué está subido de cada repo con el que trabajás.
 
-Los proyectos salen de las carpetas donde usaste Claude Code (el "cwd" de cada transcript). Si una de esas
+Los proyectos salen de las carpetas donde usaste Claude Code (el "cwd" de cada transcript, también los de cada
+distribución de WSL conectada). Si una de esas
 carpetas no es un repo, se miran sus subcarpetas directas (A:/proyectos/app-1, app-2...). Los worktrees de un
 mismo repo se juntan en un solo proyecto (los agrupa su carpeta .git común).
 
@@ -20,13 +21,16 @@ import json
 import os
 import posixpath
 import re
+import shlex
 import subprocess
 import sys
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from wsl import de_wsl, prendidas as wsl_prendidas
+from wsl import a_windows, de_wsl, prendidas as wsl_prendidas
 
 TIEMPO = 20           # segundos máximos por comando de git
 TIEMPO_FETCH = 40
@@ -263,11 +267,50 @@ def contar_cambios(texto: str) -> int:
 
 # ------------------------------------------------------------------------------------ git de verdad
 
+class Consola:
+    """Un sh adentro de WSL que corre un git atrás de otro. Arrancar wsl.exe para cada uno cuesta unos 0,4 s, y con
+    muchas ramas son cientos. Se cierra al terminar cada vuelta: abierto, no dejaría que WSL se apague solo."""
+
+    def __init__(self, distro: str):
+        self.proceso = subprocess.Popen(["wsl.exe", "-d", distro, "--exec", "sh"], stdin=subprocess.PIPE,
+                                        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, creationflags=SIN_VENTANA)
+        # La salida va a archivos: así se sabe cuánto mide cada parte antes de mandarla.
+        self.escribir("d=$(mktemp -d) || exit 1\ntrap 'rm -f \"$d/o\" \"$d/e\"; rmdir \"$d\"' EXIT\n")
+
+    def escribir(self, texto: str) -> None:
+        self.proceso.stdin.write(texto.encode("utf-8"))
+        self.proceso.stdin.flush()
+
+    def correr(self, comando: list[str], tiempo: float) -> tuple[int, bytes, bytes]:
+        """(código, stdout, stderr). OSError si la consola se cortó (WSL se apagó) o no contesta."""
+        reloj = threading.Timer(tiempo, self.proceso.kill)  # si WSL se cuelga, la lectura de abajo termina igual
+        reloj.start()
+        try:
+            self.escribir(f'{shlex.join(comando)} </dev/null >"$d/o" 2>"$d/e"; r=$?\n'
+                          'echo $r $(wc -c <"$d/o") $(wc -c <"$d/e"); cat "$d/o" "$d/e"\n')
+            codigo, salida, errores = (int(n) for n in self.proceso.stdout.readline().split())
+            datos = self.proceso.stdout.read(salida + errores)
+            if len(datos) != salida + errores:
+                raise OSError("la consola de WSL se cortó")
+            return codigo, datos[:salida], datos[salida:]
+        except ValueError as e:
+            raise OSError("la consola de WSL se cortó") from e
+        finally:
+            reloj.cancel()
+
+    def cerrar(self) -> None:
+        try:
+            self.proceso.communicate(timeout=3)  # cierra stdin: sh termina y borra sus archivos
+        except (OSError, ValueError, subprocess.SubprocessError):
+            matar_arbol(self.proceso)
+
+
 class Git:
     """Corre git en un repo: el de Windows (o el del sistema) o, si el repo vive en WSL, el de adentro."""
 
-    def __init__(self, ruta: str):
+    def __init__(self, ruta: str, consolas: dict[str, Consola] | None = None):
         self.ruta = ruta
+        self.consolas = consolas  # las abiertas, por distribución (None: un wsl.exe por comando)
         wsl = de_wsl(ruta) if sys.platform == "win32" else None
         self.distro, self.linux = wsl if wsl else ("", "")
 
@@ -285,6 +328,8 @@ class Git:
         """Corre git y devuelve lo que imprimió. Al pasar `tiempo` corta el árbol entero (git, ssh, el gestor
         de credenciales...): si solo se cortara git, sus hijos dejan las tuberías abiertas y la espera no
         termina nunca (pasa con el git.exe de Git\\cmd, que es el que encuentra el programa instalado)."""
+        if self.distro and self.consolas is not None:
+            return self.resultado(args, tiempo, *self.por_consola(self.comando(list(args), donde, tiempo), tiempo))
         entorno = dict(os.environ, **ENTORNO)
         try:
             proceso = subprocess.Popen(self.comando(list(args), donde, tiempo), stdin=subprocess.DEVNULL,
@@ -297,11 +342,25 @@ class Git:
         except subprocess.TimeoutExpired:
             matar_arbol(proceso)
             raise ErrorGit(f"git {args[0]} tardó más de {tiempo:.0f} s") from None
-        if self.distro and proceso.returncode in (124, 137):  # el `timeout` de adentro de WSL lo cortó
+        return self.resultado(args, tiempo, proceso.returncode, salida, errores)
+
+    def por_consola(self, comando: list[str], tiempo: float) -> tuple[int, bytes, bytes]:
+        try:
+            if self.distro not in self.consolas:
+                self.consolas[self.distro] = Consola(self.distro)
+            return self.consolas[self.distro].correr(comando[comando.index("--exec") + 1:], tiempo + 5)
+        except OSError as e:
+            rota = self.consolas.pop(self.distro, None)
+            if rota:
+                rota.cerrar()
+            raise ErrorGit(str(e)) from e
+
+    def resultado(self, args: tuple[str, ...], tiempo: float, codigo: int, salida: bytes, errores: bytes) -> str:
+        if self.distro and codigo in (124, 137):  # el `timeout` de adentro de WSL lo cortó
             raise ErrorGit(f"git {args[0]} tardó más de {tiempo:.0f} s")
-        if proceso.returncode != 0:
+        if codigo != 0:
             texto = errores.decode("utf-8", "replace")
-            raise ErrorGit(linea_importante(texto) or f"git {args[0]} falló ({proceso.returncode})", texto)
+            raise ErrorGit(linea_importante(texto) or f"git {args[0]} falló ({codigo})", texto)
         return salida.decode("utf-8", "replace")
 
     def a_local(self, ruta: str) -> str:
@@ -378,8 +437,10 @@ class Proyectos:
     def __init__(self, transcripts: Path | None = None):
         if transcripts is None:
             import seguimiento
-            transcripts = seguimiento.carpeta_claude() / "projects"
-        self.transcripts = transcripts
+            self.transcripts = seguimiento.carpetas_projects()
+        else:
+            self.transcripts = [transcripts]
+        self.usadas: dict[Path, dict[str, float]] = {}  # carpeta de transcripts -> lo último que se leyó
         self.cwds: dict[str, tuple[int, str]] = {}   # transcript -> (tamaño cuando se leyó, cwd)
         self.comunes: dict[str, str] = {}             # carpeta del repo -> su .git común ("" si no es repo)
         self.por_cwd: dict[str, list[str]] = {}       # cwd -> las carpetas de repo que se encontraron ahí
@@ -388,37 +449,56 @@ class Proyectos:
         self.raices: dict[str, tuple[str, float, str]] = {}
         self.ultimo_fetch: dict[str, float] = {}
         self.fallo_fetch: set[str] = set()  # repos cuyo último fetch falló
+        self.medidas: dict[tuple[str, str], tuple[int, int]] = {}  # dos commits -> lo que los separa
         self.sin_git = False  # el git de Windows (o del sistema) no está instalado
+        self.consolas: dict[str, Consola] = {}  # abiertas solo mientras dura una vuelta
         self.cancelado = lambda: False
         self.al_preguntar = lambda: None  # justo antes de cada git fetch
 
     # dónde trabajás
 
     def carpetas_usadas(self) -> dict[str, float]:
-        """Cada carpeta donde se usó Claude Code y la última vez (lo nuevo de cada transcript)."""
+        """Cada carpeta donde se usó Claude Code, como se abre en esta compu, y la última vez."""
+        usadas: dict[str, float] = {}
+        for projects in self.transcripts:
+            if not apagada(str(projects)):  # con WSL apagado queda lo que se leyó cuando estaba prendido
+                self.usadas[projects] = self.leer_usadas(projects)
+            for cwd, cuando in self.usadas.get(projects, {}).items():
+                usadas[cwd] = max(usadas.get(cwd, 0.0), cuando)
+        return usadas
+
+    def leer_usadas(self, projects: Path) -> dict[str, float]:
+        """Lo mismo, de una sola carpeta de transcripts (lo nuevo de cada uno)."""
         usadas: dict[str, float] = {}
         try:
-            archivos = list(self.transcripts.glob("*/*.jsonl"))
+            archivos = list(projects.glob("*/*.jsonl"))
         except OSError:
             return usadas
-        for archivo in archivos:
-            try:
-                datos = archivo.stat()
-            except OSError:
-                continue
-            clave = str(archivo)
-            tamano, cwd = self.cwds.get(clave, (-1, ""))
+        wsl = de_wsl(str(projects))
+        # Por \\wsl.localhost cada archivo tarda unos 20 ms: de a varios, cientos no demoran la sección.
+        with ThreadPoolExecutor(8 if wsl else 1) as varios:
+            for cwd, cuando in varios.map(self.cwd_y_fecha, archivos):
+                if cwd and not IGNORAR.search(cwd):
+                    if wsl:  # Claude Code anotó la ruta de Linux
+                        cwd = a_windows(wsl[0], cwd)
+                    usadas[cwd] = max(usadas.get(cwd, 0.0), cuando)
+        return usadas
+
+    def cwd_y_fecha(self, archivo: Path) -> tuple[str, float]:
+        if self.cancelado():
+            return "", 0.0
+        clave = str(archivo)
+        tamano, cwd = self.cwds.get(clave, (-1, ""))
+        try:
+            datos = archivo.stat()
             # Un transcript recién creado puede no tener el cwd todavía: se vuelve a leer cuando crece.
             if not cwd and tamano != datos.st_size:
-                try:
-                    with open(archivo, "rb") as f:
-                        cwd = cwd_de(f.read(256 * 1024).decode("utf-8", "ignore"))
-                except OSError:
-                    continue
+                with open(archivo, "rb") as f:
+                    cwd = cwd_de(f.read(256 * 1024).decode("utf-8", "ignore"))
                 self.cwds[clave] = (datos.st_size, cwd)
-            if cwd and not IGNORAR.search(cwd):
-                usadas[cwd] = max(usadas.get(cwd, 0.0), datos.st_mtime)
-        return usadas
+        except OSError:
+            return "", 0.0
+        return cwd, datos.st_mtime
 
     @staticmethod
     def raiz_de(carpeta: str) -> str:
@@ -437,7 +517,7 @@ class Proyectos:
         if raiz not in self.comunes:
             if apagada(raiz):
                 return ""  # se vuelve a probar la próxima vez (puede que se prenda)
-            git = Git(raiz)
+            git = Git(raiz, self.consolas)
             try:
                 # Sin --path-format=absolute: antes de git 2.31 rev-parse no lo conoce y lo devuelve como texto
                 # (sin fallar). La ruta relativa se completa a mano desde la carpeta del repo.
@@ -510,6 +590,13 @@ class Proyectos:
         """Todos los repos, el que se usó último primero. buscar_en_github: hace git fetch en los que hace
         más de CADA_FETCH que no se revisan (o en todos, con forzar). al_avanzar(lista): se llama con lo
         que va habiendo, así un repo lento (WSL arrancando, un disco de red) no demora a los demás."""
+        try:
+            return self.leer_todos(buscar_en_github, forzar, al_avanzar)
+        finally:
+            while self.consolas:
+                self.consolas.popitem()[1].cerrar()
+
+    def leer_todos(self, buscar_en_github: bool, forzar: bool, al_avanzar) -> list[Repo]:
         self.buscar()
         repos = []
         for clave, (entrada, actividad, comun) in sorted(self.raices.items(), key=lambda par: -par[1][1]):
@@ -525,7 +612,7 @@ class Proyectos:
 
     def leer_repo(self, comun: str, entrada: str, actividad: float, buscar_en_github: bool = False,
                   forzar: bool = False) -> Repo:
-        git = Git(entrada)
+        git = Git(entrada, self.consolas)
         repo = Repo(clave=normalizar(comun), nombre=re.split(r"[\\/]", entrada.rstrip("\\/"))[-1],
                     actividad=actividad, ruta=entrada)
         if apagada(entrada):
@@ -561,7 +648,9 @@ class Proyectos:
                                                        "refs/heads", "refs/remotes"))
             base = elegir_base(remotas, [r["nombre"] for r in locales], remoto or "origin")
             repo.base = re.sub(r"^refs/(heads|remotes)/", "", base)
-            divergencia = self.divergencia(git, base, [r["nombre"] for r in locales])
+            commits = dict(reversed(linea.split()) for linea in git.correr(
+                "for-each-ref", "--format=%(objectname) %(refname)", "refs/heads", "refs/remotes").splitlines())
+            divergencia = self.divergencia(git, base, [r["nombre"] for r in locales], commits)
         except SinGit:
             raise
         except ErrorGit as e:
@@ -575,7 +664,7 @@ class Proyectos:
         repo.base_rama = nombre_base_local
         if carpetas and not carpetas[0]["bare"]:
             repo.nombre = Carpeta(git.a_local(carpetas[0]["ruta"])).nombre
-        if repo.web:  # el nombre en GitHub (la carpeta puede llamarse distinto)
+        if repo.remoto:  # el nombre en GitHub, GitLab... (la carpeta puede llamarse distinto)
             repo.nombre = repo.remoto.rsplit("/", 1)[-1]
         por_rama: dict[str, Carpeta] = {}
         for i, c in enumerate(carpetas):
@@ -609,9 +698,8 @@ class Proyectos:
                 rama.incierta = True
             if rama.en_remoto and not rama.arriba:  # está en GitHub pero no la sigue: se compara a mano
                 try:
-                    atras, adelante = git.correr("rev-list", "--left-right", "--count",
-                                                 f"refs/remotes/{remoto}/{nombre}...refs/heads/{nombre}").split()
-                    rama.sin_subir, rama.sin_bajar = int(adelante), int(atras)
+                    rama.sin_bajar, rama.sin_subir = self.comparar(
+                        git, commits, f"refs/remotes/{remoto}/{nombre}", f"refs/heads/{nombre}")
                     rama.arriba = f"{remoto}/{nombre}"
                 except (ErrorGit, ValueError):
                     rama.incierta = True
@@ -637,8 +725,18 @@ class Proyectos:
             git.correr(*config, "fetch", "--quiet", "--no-prune", "--no-recurse-submodules", remoto,
                        tiempo=TIEMPO_FETCH)
 
-    @staticmethod
-    def divergencia(git: Git, base: str, ramas: list[str]) -> dict[str, tuple[int, int]]:
+    def comparar(self, git: Git, commits: dict[str, str], una: str, otra: str) -> tuple[int, int]:
+        """(commits que solo tiene `una`, los que solo tiene `otra`). Entre los mismos dos commits da siempre lo
+        mismo: se recuerda, y en cada vuelta solo se miden las ramas que cambiaron. ErrorGit o ValueError si no se pudo."""
+        clave = (commits.get(una, ""), commits.get(otra, ""))
+        if clave not in self.medidas:
+            solo_una, solo_otra = git.correr("rev-list", "--left-right", "--count", f"{una}...{otra}").split()
+            if not all(clave):
+                return int(solo_una), int(solo_otra)
+            self.medidas[clave] = (int(solo_una), int(solo_otra))
+        return self.medidas[clave]
+
+    def divergencia(self, git: Git, base: str, ramas: list[str], commits: dict[str, str]) -> dict[str, tuple[int, int]]:
         """Cuánto adelante y atrás de la principal está cada rama. Una sola llamada en git 2.41 o más nuevo.
         Las que no se pudieron medir no aparecen."""
         if not base or not ramas:
@@ -653,9 +751,8 @@ class Proyectos:
         res = {}
         for nombre in ramas:
             try:
-                atras, adelante = git.correr("rev-list", "--left-right", "--count",
-                                             f"{base}...refs/heads/{nombre}").split()
-                res[nombre] = (int(adelante), int(atras))
+                atras, adelante = self.comparar(git, commits, base, f"refs/heads/{nombre}")
+                res[nombre] = (adelante, atras)
             except (ErrorGit, ValueError):
                 pass
         return res

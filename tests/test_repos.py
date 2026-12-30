@@ -398,6 +398,45 @@ class RepoDeVerdad(unittest.TestCase):
             corto = proyectos.comun_de(str(Path(buf.value) / "app"))
             self.assertEqual(corto, proyectos.comun_de(str(largo / "app-wt")))
 
+    def test_transcripts_de_wsl(self):
+        """Los de WSL anotan rutas de Linux: se abren por \\\\wsl.localhost. Apagado, queda lo último leído."""
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            carpeta = Path(tmp) / "projects" / "x"
+            carpeta.mkdir(parents=True)
+            for nombre, cwd in (("a", "/home/yo/app"), ("b", "/mnt/c/otra"), ("c", "/tmp/x/scratchpad/y")):
+                (carpeta / f"{nombre}.jsonl").write_text(json.dumps({"cwd": cwd}) + "\n")
+            projects = Path(tmp) / "projects"
+            proyectos = repos.Proyectos(projects)
+            de_wsl, prendidas = repos.de_wsl, {"ubuntu"}
+            with mock.patch.object(repos, "de_wsl", lambda r: ("Ubuntu", "/p") if r == str(projects) else de_wsl(r)), \
+                    mock.patch.object(repos.sys, "platform", "win32"), \
+                    mock.patch.object(repos, "wsl_prendidas", lambda: prendidas):
+                esperadas = ["C:\\otra", "\\\\wsl.localhost\\Ubuntu\\home\\yo\\app"]
+                self.assertEqual(sorted(proyectos.carpetas_usadas()), esperadas)
+                prendidas.clear()
+                proyectos.leer_usadas = lambda p: self.fail("tocó una distribución apagada")
+                self.assertEqual(sorted(proyectos.carpetas_usadas()), esperadas)
+
+    @unittest.skipIf(os.name == "nt", "usa sh")
+    def test_consola_de_wsl(self):
+        """Un solo sh para todos los comandos: cada salida entera (con ceros y sin salto final) y su código."""
+        from unittest import mock
+        abrir = repos.subprocess.Popen
+        with mock.patch.object(repos.subprocess, "Popen", lambda args, **k: abrir(["sh"], **k)) as _:
+            consola = repos.Consola("Ubuntu")
+            self.assertEqual(consola.correr(["printf", r"a\0b'c"], 5), (0, b"a\0b'c", b""))
+            self.assertEqual(consola.correr(["sh", "-c", "echo mal >&2; exit 3"], 5), (3, b"", b"mal\n"))
+            self.assertEqual(consola.correr(["cat"], 5), (0, b"", b""))  # sin stdin: no se come lo que sigue
+            consola.cerrar()
+            self.assertEqual(consola.proceso.returncode, 0)
+            with self.assertRaises((OSError, ValueError)):
+                consola.correr(["true"], 5)
+            colgada = repos.Consola("Ubuntu")
+            with self.assertRaises(OSError):
+                colgada.correr(["sleep", "3"], 0.3)
+            colgada.cerrar()
+
     def test_wsl_apagado_no_se_toca(self):
         """Una carpeta de WSL con la distribución apagada: ni un acceso al disco (la prendería)."""
         with tempfile.TemporaryDirectory() as tmp:
