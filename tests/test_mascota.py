@@ -216,6 +216,21 @@ class MascotaApagada(unittest.TestCase):
         ventana.assert_not_called()
 
 
+class PestanaAlFrente(unittest.TestCase):
+    def test_se_calla_aunque_no_se_sepa_la_ventana(self):
+        """Un trabajo de fondo no sabe en qué ventana se ve: alcanza con el título de la pestaña."""
+        import copy
+        from unittest import mock
+        import mascota
+        config = copy.deepcopy(mascota.CONFIG_DEFECTO)
+        config["no_molestar"].update(activo=False, pantalla_completa=False)
+        evento = {"hook_event_name": "Stop", "session_title": "mi-chat"}
+        with mock.patch.object(mascota.terminal, "mirando", lambda ventana, titulo: titulo == "mi-chat"):
+            self.assertIn("foco", mascota.motivo_para_no_avisar(config, evento, "listo", None, 0))
+            evento["session_title"] = "otro"
+            self.assertEqual(mascota.motivo_para_no_avisar(config, evento, "listo", None, 0), "")
+
+
 class Sonidos(unittest.TestCase):
     def test_los_sonidos_viejos_pasan_al_nuevo_mas_parecido(self):
         ruta = Path(_CASA) / "config-sonidos.json"

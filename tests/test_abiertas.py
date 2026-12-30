@@ -82,6 +82,14 @@ class Abiertas(unittest.TestCase):
         self.sesion("fondo", 7200, os.getpid(), kind="bg")
         self.assertEqual(self.ver(), [])
 
+    def test_la_terminal_que_muestra_un_trabajo_de_fondo(self):
+        self.sesion("vieja", 60, os.getpid(), "cli", kind="interactive", parkedJobId="t1")
+        self.assertEqual(self.ver(), ["vieja"])  # el trabajo ya no corre: queda la de la terminal
+        self.sesion("nueva", 30, os.getppid(), "cli", kind="bg", jobId="t1")
+        self.assertEqual(self.ver(), ["nueva"])
+        self.sesion("nueva", 30, os.getppid(), "cli", kind="bg", jobId="otro")  # ese no lo muestra nadie
+        self.assertEqual(self.ver(), ["vieja"])
+
     @unittest.skipUnless(sys.platform == "linux", "/proc")
     def test_numero_de_proceso_reusado(self):
         self.sesion("vieja", 7200, os.getpid(), procStart="1")

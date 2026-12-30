@@ -705,7 +705,7 @@ def motivo_para_no_avisar(config: dict, evento: dict, estado: str, duracion: flo
         return f"no molestar ({nm['desde']}-{nm['hasta']})"
     if nm["pantalla_completa"] and ventanas.pantalla_completa():
         return "hay algo en pantalla completa"
-    if config["omitir_si_enfocada"] and anfitriona and terminal.mirando(
+    if config["omitir_si_enfocada"] and terminal.mirando(  # (sin ventana conocida, por el título)
             anfitriona, titulo_del_chat(evento) or evento.get("session_title") or ""):
         return "la terminal de Claude ya tiene el foco"
     if estado == "listo" and duracion is not None and duracion < config["umbral_segundos"]:

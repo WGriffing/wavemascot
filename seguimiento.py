@@ -599,12 +599,14 @@ class Estimador:
 def ids_abiertas(projects: Path) -> set[str] | None:
     """Las sesiones de Claude Code con su terminal abierta, aunque estén quietas hace días. Claude Code anota cada
     una en ~/.claude/sessions/<pid>.json, pero al apagar la compu el archivo queda: se mira que el proceso viva.
+    Si la terminal muestra un trabajo de fondo (Claude Code pasó ahí la conversación), cuenta el trabajo y no la
+    sesión que quedó atrás; los de fondo que ninguna terminal muestra no tienen pestaña.
     None si no se puede saber (un Claude Code viejo, que no las anotaba)."""
     import pedidos
 
     partes = wsl.de_wsl(str(projects))
     proc = Path(wsl.a_windows(partes[0], "/proc")) if partes else Path("/proc") if sys.platform == "linux" else None
-    ids = set()
+    terminales, trabajos = [], {}  # [(sesión, trabajo que muestra)], {trabajo: su sesión}
     try:
         archivos = [a for a in (projects.parent / "sessions").iterdir() if a.suffix == ".json" and a.stem.isdigit()]
     except OSError:
@@ -619,12 +621,15 @@ def ids_abiertas(projects: Path) -> set[str] | None:
             else:
                 continue
             datos = json.loads(archivo.read_text(encoding="utf-8"))
-            if datos.get("kind", "interactive") == "interactive" and (
-                    arranque is None or str(datos.get("procStart") or arranque) == arranque):
-                ids.add(str(datos["sessionId"]))
+            if arranque is not None and str(datos.get("procStart") or arranque) != arranque:
+                continue
+            if datos.get("kind", "interactive") == "interactive":
+                terminales.append((str(datos["sessionId"]), datos.get("parkedJobId")))
+            elif datos.get("jobId"):
+                trabajos[datos["jobId"]] = str(datos["sessionId"])
         except (OSError, ValueError, KeyError, IndexError, AttributeError):
             continue
-    return ids
+    return {trabajos.get(trabajo, sesion) for sesion, trabajo in terminales}
 
 
 class Monitor:
